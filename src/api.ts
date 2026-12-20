@@ -1,0 +1,36 @@
+import type { AnalyticsSummary, ChannelInfo, CollectionStatus, HealthState } from "./types";
+
+const API = "/api";
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API}${path}`, {
+    ...init,
+    headers: { "Content-Type": "application/json", ...init?.headers }
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(payload.error || `Request failed (${response.status})`);
+  }
+  return response.json() as Promise<T>;
+}
+
+export const api = {
+  health: () => request<HealthState>("/health"),
+  session: () => request<{ authenticated: boolean; authenticationRequired: boolean }>("/auth/session"),
+  login: (password: string) => request<{ ok: boolean; authenticationRequired: boolean }>("/auth/login", { method: "POST", body: JSON.stringify({ password }) }),
+  pairingCode: (phoneNumber: string) => request<{ code: string }>("/whatsapp/pairing-code", { method: "POST", body: JSON.stringify({ phoneNumber }) }),
+  restoreBackup: (backup: unknown) => request<{ ok: boolean; imported: number }>("/backup/restore", { method: "POST", body: JSON.stringify(backup) }),
+  status: () => request<{ connected: boolean; connection: string; qrAvailable: boolean }>("/whatsapp/status"),
+  qr: () => request<{ qr: string | null }>("/whatsapp/qr"),
+  connect: () => request<{ ok: boolean }>("/whatsapp/connect", { method: "POST" }),
+  disconnect: () => request<{ ok: boolean }>("/whatsapp/disconnect", { method: "POST" }),
+  resolveChannel: (inviteUrl: string) => request<{ channel: ChannelInfo }>("/channel/resolve", {
+    method: "POST", body: JSON.stringify({ inviteUrl })
+  }),
+  analytics: () => request<{ summary: AnalyticsSummary; channel: ChannelInfo | null }>("/analytics/summary"),
+  collection: () => request<{ status: CollectionStatus; scanned: number; saved: number; checkpointAt: string | null }>("/collector/status"),
+  startCollection: () => request<{ ok: boolean }>("/collector/start", { method: "POST" }),
+  pauseCollection: () => request<{ ok: boolean }>("/collector/pause", { method: "POST" }),
+  resumeCollection: () => request<{ ok: boolean }>("/collector/resume", { method: "POST" }),
+  stopCollection: () => request<{ ok: boolean }>("/collector/stop", { method: "POST" })
+};

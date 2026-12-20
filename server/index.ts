@@ -1,0 +1,205 @@
+import "dotenv/config";
+import express from "express";
+import cors from "cors";
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { calculateAnalytics } from "./analytics";
+import { collector } from "./collector";
+import { whatsapp } from "./whatsapp";
+import { firestore, persistenceMode, store } from "./storage";
+import type { StoredMessage } from "./types";
+
+const port = Number(process.env.PORT || 8787);
+const appPassword = process.env.APP_PASSWORD || "";
+const sessionSecret = process.env.SESSION_SECRET || "";
+
+if (process.env.NODE_ENV === "production" && (!appPassword || sessionSecret.length < 32)) {
+  throw new Error("Production requires APP_PASSWORD and a SESSION_SECRET of at least 32 characters.");
+}
+if (process.env.NODE_ENV === "production" && !firestore) {
+  throw new Error("Production requires Firebase Admin Firestore credentials.");
+}
+
+const app = express();
+app.disable("x-powered-by");
+app.use((_, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  next();
+});
+app.use(cors({ origin: process.env.WEB_ORIGIN || "http://localhost:5173", credentials: true }));
+app.use(express.json({ limit: "20mb" }));
+
+function createSessionToken() {
+  const payload = Buffer.from(JSON.stringify({ exp: Date.now() + 8 * 60 * 60 * 1000 })).toString("base64url");
+  const signature = createHmac("sha256", sessionSecret || "development-only-session-key").update(payload).digest("base64url");
+  return `${payload}.${signature}`;
+}
+function validSession(req: express.Request): boolean {
+  const token = req.headers.cookie?.split(";").map(item => item.trim()).find(item => item.startsWith("cw_session="))?.slice("cw_session=".length);
+  if (!token) return false;
+  const [payload, signature] = token.split(".");
+  if (!payload || !signature) return false;
+  const expected = createHmac("sha256", sessionSecret || "development-only-session-key").update(payload).digest();
+  let received: Buffer;
+  try { received = Buffer.from(signature, "base64url"); } catch { return false; }
+  if (received.length !== expected.length || !timingSafeEqual(received, expected)) return false;
+  try { return JSON.parse(Buffer.from(payload, "base64url").toString("utf8")).exp > Date.now(); } catch { return false; }
+}
+function authGuard(req: express.Request, res: express.Response, next: express.NextFunction) {
+  if (!appPassword || validSession(req)) return next();
+  return res.status(401).json({ error: "Sign in to access this private workspace." });
+}
+function safePasswordEquals(provided: string): boolean {
+  const left = Buffer.from(provided);
+  const right = Buffer.from(appPassword);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+app.get("/api/health", async (_req, res) => {
+  res.json({ ok: true, persistence: persistenceMode, whatsappConnected: (await whatsapp.status()).connected });
+});
+app.post("/api/auth/login", (req, res) => {
+  if (!appPassword) return res.json({ ok: true, authenticationRequired: false });
+  if (typeof req.body?.password !== "string" || !safePasswordEquals(req.body.password)) {
+    return res.status(401).json({ error: "Incorrect access password." });
+  }
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  res.setHeader("Set-Cookie", `cw_session=${createSessionToken()}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800${secure}`);
+  return res.json({ ok: true, authenticationRequired: true });
+});
+app.get("/api/auth/session", (req, res) => {
+  res.json({ authenticated: !appPassword || validSession(req), authenticationRequired: Boolean(appPassword) });
+});
+app.post("/api/auth/logout", (_req, res) => {
+  res.setHeader("Set-Cookie", "cw_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0");
+  res.json({ ok: true });
+});
+
+app.use("/api", authGuard);
+
+app.get("/api/whatsapp/status", async (_req, res) => {
+  const state = await whatsapp.status();
+  res.json({ connected: state.connected, connection: state.status, qrAvailable: Boolean(state.qr), lastError: state.lastError || null });
+});
+app.post("/api/whatsapp/connect", async (_req, res, next) => {
+  try { await whatsapp.connect(); res.json({ ok: true }); } catch (error) { next(error); }
+});
+app.get("/api/whatsapp/qr", async (_req, res, next) => {
+  try {
+    const qr = await whatsapp.getQrData();
+    if (!qr) return res.json({ qr: null });
+    const QRCode = await import("qrcode");
+    res.json({ qr: await QRCode.toDataURL(qr, { width: 320, margin: 1 }) });
+  } catch (error) { next(error); }
+});
+app.post("/api/whatsapp/pairing-code", async (req, res, next) => {
+  try {
+    const code = await whatsapp.requestPairingCode(String(req.body?.phoneNumber || ""));
+    res.json({ code });
+  } catch (error) { next(error); }
+});
+app.post("/api/whatsapp/disconnect", async (_req, res, next) => {
+  try { await whatsapp.disconnect(); res.json({ ok: true }); } catch (error) { next(error); }
+});
+
+app.post("/api/channel/resolve", async (req, res, next) => {
+  try {
+    const inviteUrl = String(req.body?.inviteUrl || "");
+    if (!inviteUrl) return res.status(400).json({ error: "A channel invite URL or code is required." });
+    const channel = await whatsapp.resolveChannel(inviteUrl);
+    res.json({ channel });
+  } catch (error) { next(error); }
+});
+
+app.get("/api/analytics/summary", async (_req, res, next) => {
+  try {
+    const [channel, collection] = await Promise.all([store.getChannel(), store.getCollection()]);
+    const messages = channel ? await store.getMessages(channel.id) : [];
+    const summary = calculateAnalytics(messages, collection.periodStart, collection.periodEnd);
+    res.json({ summary, channel });
+  } catch (error) { next(error); }
+});
+app.get("/api/analytics", async (_req, res, next) => {
+  try {
+    const [channel, collection] = await Promise.all([store.getChannel(), store.getCollection()]);
+    const messages = channel ? await store.getMessages(channel.id) : [];
+    res.json({ channel, period: { start: collection.periodStart, end: collection.periodEnd }, analytics: calculateAnalytics(messages, collection.periodStart, collection.periodEnd) });
+  } catch (error) { next(error); }
+});
+app.get("/api/posts/top", async (_req, res, next) => {
+  try {
+    const channel = await store.getChannel();
+    const collection = await store.getCollection();
+    const messages = channel ? await store.getMessages(channel.id) : [];
+    res.json({ posts: calculateAnalytics(messages, collection.periodStart, collection.periodEnd).topPosts });
+  } catch (error) { next(error); }
+});
+
+app.get("/api/collector/status", async (_req, res) => {
+  const state = await collector.status();
+  res.json({ status: state.status, scanned: state.scanned, saved: state.saved, checkpointAt: state.lastCheckpointAt, cursor: state.cursor, lastError: state.lastError, retries: state.retries });
+});
+app.post("/api/collector/start", async (_req, res, next) => {
+  try { await collector.start(); res.json({ ok: true }); } catch (error) { next(error); }
+});
+app.post("/api/collector/pause", async (_req, res) => { await collector.pause(); res.json({ ok: true }); });
+app.post("/api/collector/resume", async (_req, res, next) => {
+  try { await collector.resume(); res.json({ ok: true }); } catch (error) { next(error); }
+});
+app.post("/api/collector/stop", async (_req, res) => { await collector.stop(); res.json({ ok: true }); });
+
+app.get("/api/backup/export", async (req, res, next) => {
+  try {
+    const backup = await store.getBackupData();
+    const scope = req.query.scope === "analytics" ? "analytics" : "all";
+    const data = scope === "all" ? backup : {
+      format: "channel-wrapped-analytics",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      channel: backup.channel,
+      collection: backup.collection,
+      analytics: calculateAnalytics((backup.messages || []) as StoredMessage[], backup.collection.periodStart, backup.collection.periodEnd)
+    };
+    res.setHeader("Content-Type", "application/json");
+    res.setHeader("Content-Disposition", `attachment; filename="channel-wrapped-${scope}-${new Date().toISOString().slice(0, 10)}.json"`);
+    res.json(data);
+  } catch (error) { next(error); }
+});
+app.post("/api/backup/restore", async (req, res, next) => {
+  try {
+    const backup = req.body;
+    if (!backup || backup.format !== "channel-wrapped-backup" || backup.version !== 1 || !Array.isArray(backup.messages)) {
+      return res.status(400).json({ error: "Backup format is invalid or unsupported." });
+    }
+    const messages = backup.messages as StoredMessage[];
+    if (messages.some(message => !message.id || !message.channelId || !message.messageId)) {
+      return res.status(400).json({ error: "Backup contains a message without a stable identifier." });
+    }
+    await store.importBackup({ channel: backup.channel || null, messages, collection: backup.collection, reactionEvents: backup.reactionEvents, viewEvents: backup.viewEvents });
+    res.json({ ok: true, imported: messages.length, duplicatesSkippedByStableId: true });
+  } catch (error) { next(error); }
+});
+
+app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  const message = error instanceof Error ? error.message : "Unexpected server error";
+  console.error("[api]", message);
+  res.status(500).json({ error: message });
+});
+
+const server = app.listen(port, "0.0.0.0", async () => {
+  console.log(`Channel Wrapped API listening on :${port} (persistence: ${persistenceMode})`);
+  try {
+    await collector.recoverAfterRestart();
+    await whatsapp.restoreSavedSession();
+  } catch (error) {
+    console.error("[startup]", error instanceof Error ? error.message : error);
+  }
+});
+
+const shutdown = () => {
+  server.close(() => process.exit(0));
+};
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);
