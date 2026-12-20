@@ -172,7 +172,7 @@ function LoginScreen({ onLogin }: { onLogin: (password: string) => Promise<void>
 }
 
 function Brand() {
-  return <div className="brand-lockup"><div className="brand-mark"><Command size={21} strokeWidth={2.5} /></div><div><div className="brand-name">channel<span>wrapped</span></div><div className="brand-subtitle">YOUR YEAR, IN CONTEXT</div></div></div>;
+  return <div className="brand-lockup"><div className="brand-mark"><Command size={21} strokeWidth={2.5} /></div><div><div className="brand-name">channel<span>wrapped</span></div><div className="brand-subtitle">THE LAST LIGHT / 2026</div></div></div>;
 }
 function NavButton({ item, active, onClick, compact = false }: { item: typeof NAV[number]; active: boolean; onClick: () => void; compact?: boolean }) {
   const Icon = item.icon;
@@ -195,7 +195,7 @@ function HomeScreen({ channel, summary, health, collection, loading, onOpenColle
   loading: boolean; onOpenCollector: () => void; onNavigate: (tab: MainTab) => void;
 }) {
   return <div className="screen-stack">
-    <PageHeading eyebrow="YOUR CHANNEL, DECODED" title="Good data. Better stories." subtitle="A quieter way to understand a year of channel activity." action={<button className="button button-tonal" onClick={onOpenCollector}><Zap size={17} />Collection Studio</button>} />
+    <PageHeading eyebrow="YOUR CHANNEL, DECODED" title="A year leaves its light behind." subtitle="A living archive of the posts, reactions and small moments that made this year yours." action={<button className="button button-tonal" onClick={onOpenCollector}><Zap size={17} />Collection Studio</button>} />
     <section className="channel-hero">
       <div className="hero-orbit orbit-one" /><div className="hero-orbit orbit-two" /><div className="hero-spark sparkle-one">✳</div><div className="hero-spark sparkle-two">✦</div>
       <div className="hero-content">
@@ -265,42 +265,195 @@ function AnalyticsScreen({ summary, channel }: { summary: AnalyticsSummary; chan
   </div>;
 }
 
-const demoSlides = [
-  { eyebrow: "THE FIRST CHAPTER", title: "A little corner of the internet.", copy: "Every channel begins with one post and a reason to keep going.", number: "01", metric: "DEC 21", label: "THE BEGINNING", bg: "story-plum" },
-  { eyebrow: "ONE YEAR OF PUBLISHING", title: "A year, in every update.", copy: "The archive turns each published moment into part of a bigger picture.", number: "02", metric: "365", label: "DAYS IN THE STORY", bg: "story-peach" },
-  { eyebrow: "THE REACTION UNIVERSE", title: "Little taps. Big energy.", copy: "Reaction totals reveal what resonated, when the source makes them available.", number: "03", metric: "♥", label: "REACTIONS, COUNTED", bg: "story-rose" },
-  { eyebrow: "THE EMOJI MOODBOARD", title: "A language of its own.", copy: "The most-used reaction becomes a tiny portrait of your year.", number: "04", metric: "✦", label: "FAVOURITE EMOJI", bg: "story-olive" },
-  { eyebrow: "THE BIGGEST POST", title: "The one that travelled furthest.", copy: "Your top post, ranked by its verified reaction count.", number: "05", metric: "TOP 01", label: "MOST REACTED-TO POST", bg: "story-plum" },
-  { eyebrow: "THE QUIETEST POST", title: "Not every moment needs a crowd.", copy: "A gentle look at the post with the fewest known reactions.", number: "06", metric: "LOW", label: "QUIET MOMENT", bg: "story-peach" },
-  { eyebrow: "THE MONTHLY JOURNEY", title: "Twelve chapters. One timeline.", copy: "Month by month, see how publishing and reactions moved together.", number: "07", metric: "12", label: "MONTHS IN REVIEW", bg: "story-rose" },
-  { eyebrow: "THE MOST SUCCESSFUL MONTH", title: "One month stood out.", copy: "The month with the highest verified engagement total.", number: "08", metric: "★", label: "YOUR PEAK MONTH", bg: "story-olive" },
-  { eyebrow: "SHOWING UP", title: "Consistency has a rhythm.", copy: "Streaks and posting gaps reveal the cadence behind the channel.", number: "09", metric: "∞", label: "THE LONG GAME", bg: "story-plum" },
-  { eyebrow: "THE TOP FIVE", title: "Five moments worth revisiting.", copy: "A ranked collection of the year's most-reacted-to posts.", number: "10", metric: "05", label: "FAN FAVOURITES", bg: "story-peach" },
-  { eyebrow: "THE CHANNEL'S PERSONALITY", title: "A year with a signature.", copy: "Your strongest posting patterns and reaction mix, translated into a portrait.", number: "11", metric: "✳", label: "YOUR CHANNEL DNA", bg: "story-rose" },
-  { eyebrow: "THE ANNIVERSARY FINALE", title: "And that's one whole year.", copy: "One archive. Countless moments. A story that belongs to you.", number: "12", metric: "2026", label: "THE FIRST ANNIVERSARY", bg: "story-olive" }
-];
-
 function WrappedScreen({ summary, channel }: { summary: AnalyticsSummary; channel: ChannelInfo | null }) {
-  const [slide, setSlide] = useState(0);
-  const current = demoSlides[slide];
-  const next = () => setSlide(value => Math.min(demoSlides.length - 1, value + 1));
-  const previous = () => setSlide(value => Math.max(0, value - 1));
-  const progress = ((slide + 1) / demoSlides.length) * 100;
-  return <div className="screen-stack">
-    <PageHeading eyebrow="THE ANNIVERSARY EXPERIENCE" title="Your year, told beautifully." subtitle={channel ? `The story of ${channel.name}.` : "A 12-part story framework, ready for your channel data."} />
-    <div className="wrapped-workspace">
-      <div className="wrapped-side-copy"><div className="eyebrow">THE FIRST ANNIVERSARY · 2026</div><h2>Some things are<br /><em>better remembered.</em></h2><p>Turn one year of publishing and reactions into a tactile, full-screen story you can revisit and share.</p><div className="story-feature-list"><span><Check size={16} />12 story chapters</span><span><Check size={16} />Touch-friendly navigation</span><span><Check size={16} />Share-ready finale</span></div><span className="demo-label"><Sparkles size={13} /> DEMONSTRATION PREVIEW</span></div>
-      <div className={`story-card ${current.bg}`}>
-        <div className="story-topline"><span>CHANNEL WRAPPED</span><span>{String(slide + 1).padStart(2, "0")} / 12</span></div>
-        <div className="story-progress">{demoSlides.map((_, i) => <i key={i} className={i <= slide ? "filled" : ""} />)}</div>
-        <div className="story-content"><div className="story-eyebrow">{current.eyebrow}</div><h3>{current.title}</h3><p>{current.copy}</p><div className="story-metric">{current.metric}</div><div className="story-label">{current.label}</div></div>
-        <div className="story-bottom"><span>DEMO DATA · NOT YOUR ANALYTICS</span><div className="story-controls"><button aria-label="Previous story" onClick={previous} disabled={slide === 0}><ChevronLeft size={18} /></button><button aria-label="Next story" onClick={next} disabled={slide === demoSlides.length - 1}><ChevronRight size={18} /></button></div></div>
+  const monthly = summary.monthlyPosts || [];
+  const peakMonth = monthly.length
+    ? monthly.reduce((best, item) => item.posts > best.posts ? item : best, monthly[0])
+    : null;
+  const maxMonthlyPosts = Math.max(1, ...monthly.map(item => item.posts));
+  const hasArchive = summary.totalPosts !== null || summary.totalReactions !== null;
+  const channelName = channel?.name || "Your channel";
+
+  const chapters = [
+    {
+      number: "01", kicker: "THE OPENING FRAME", variant: "night",
+      title: <>The last light<br /><em>of the year.</em></>,
+      copy: `${channelName} in a year of little signals, shared moments and things worth keeping.`,
+      metric: "2026", label: "A YEAR, HELD IN MEMORY",
+      foot: "DECEMBER 21, 2025 — DECEMBER 21, 2026"
+    },
+    {
+      number: "02", kicker: "THE ARCHIVE", variant: "ivory",
+      title: <>Every post left<br />a little light.</>,
+      copy: "The number of published moments preserved in the archive for this period.",
+      metric: formatNumber(summary.totalPosts), label: "PUBLISHED POSTS",
+      foot: summary.totalPosts == null ? "WAITING FOR COLLECTED POST HISTORY" : "BASED ON UNIQUE COLLECTED POSTS"
+    },
+    {
+      number: "03", kicker: "THE RESPONSE", variant: "plum",
+      title: <>A thousand tiny<br /><em>replies.</em></>,
+      copy: "Every reaction is a small signal that something landed. These are the aggregate reactions the source made available.",
+      metric: formatNumber(summary.totalReactions), label: "TOTAL REACTIONS",
+      foot: summary.totalReactions == null ? "REACTION TOTALS NOT AVAILABLE YET" : "VERIFIED AGGREGATE REACTION COUNTS"
+    },
+    {
+      number: "04", kicker: "THE EMOJI CONSTELLATION", variant: "rose",
+      title: <>A feeling, in<br />one symbol.</>,
+      copy: "The most-used reaction emoji becomes a tiny portrait of the year.",
+      metric: summary.topEmoji || "—", label: "TOP REACTION EMOJI",
+      foot: summary.topEmoji ? "BASED ON COLLECTED REACTION TOTALS" : "AWAITING COMPLETE EMOJI TOTALS"
+    },
+    {
+      number: "05", kicker: "THE PEAK", variant: "gold",
+      title: <>One month<br /><em>stood a little taller.</em></>,
+      copy: "The month with the most published posts in the collected timeline.",
+      metric: peakMonth?.month || "—", label: peakMonth ? `${formatNumber(peakMonth.posts)} POSTS PUBLISHED` : "MONTHLY TIMELINE NOT AVAILABLE",
+      foot: peakMonth ? "PEAK POSTING MONTH, NOT PEAK ENGAGEMENT" : "COLLECT MONTHLY HISTORY TO REVEAL THIS"
+    },
+    {
+      number: "06", kicker: "THE YEAR IN MOTION", variant: "ink",
+      title: <>Twelve months.<br />One unfolding story.</>,
+      copy: "The rhythm of publishing, month by month. Empty months remain distinct from missing data.",
+      metric: monthly.length ? `${monthly.length} MONTHS` : "—", label: "MONTHLY POSTING TIMELINE",
+      foot: monthly.length ? "POST COUNTS FROM THE COLLECTED ARCHIVE" : "THE MONTHLY TIMELINE WILL APPEAR AFTER COLLECTION",
+      visual: monthly.length ? (
+        <div className="ll-month-bars" aria-label="Monthly post counts">
+          {monthly.map((item, index) => (
+            <div className="ll-month-bar" key={`${item.month}-${index}`} title={`${item.month}: ${item.posts} posts`}>
+              <span>{formatNumber(item.posts)}</span>
+              <i style={{ height: `${Math.max(5, item.posts / maxMonthlyPosts * 100)}%` }} />
+              <small>{item.month.slice(0, 3)}</small>
+            </div>
+          ))}
+        </div>
+      ) : null
+    },
+    {
+      number: "07", kicker: "THE BIG MOMENT", variant: "ivory",
+      title: <>The post that<br /><em>travelled furthest.</em></>,
+      copy: "A proper top-post ranking needs individual post records and their reaction totals. The summary currently available does not contain that leaderboard.",
+      metric: "NOT YET", label: "TOP POST RANKING",
+      foot: "NO POST-LEVEL LEADERBOARD IN THE CURRENT SUMMARY"
+    },
+    {
+      number: "08", kicker: "THE QUIET FRAME", variant: "plum",
+      title: <>Not every moment<br />needs a crowd.</>,
+      copy: "The quietest post deserves its own place too. This highlight needs complete per-post reaction data before it can be calculated.",
+      metric: "—", label: "QUIETEST POST",
+      foot: "MISSING REACTION DATA IS NOT TREATED AS ZERO"
+    },
+    {
+      number: "09", kicker: "THE INSIDE LANGUAGE", variant: "rose",
+      title: <>The jokes only<br /><em>this channel knows.</em></>,
+      copy: "Word counts, recurring phrases and playful community callouts need message text and reliable sender attribution. They are not inferred from aggregate totals.",
+      metric: "IN THE MAKING", label: "COMMUNITY LANGUAGE",
+      foot: "REQUIRES MESSAGE-LEVEL TEXT AND AUTHOR METADATA"
+    },
+    {
+      number: "10", kicker: "THE FAN FAVOURITES", variant: "gold",
+      title: <>Five moments<br />to revisit.</>,
+      copy: "The final collection of standout posts will be selected from real archived posts, not sample content.",
+      metric: "TOP 05", label: "FAVOURITE MOMENTS",
+      foot: "POST-LEVEL ARCHIVE REQUIRED"
+    },
+    {
+      number: "11", kicker: "THE CHANNEL PORTRAIT", variant: "ink",
+      title: <>A year with<br /><em>a signature.</em></>,
+      copy: "A small portrait of the channel, built only from the engagement figures currently available.",
+      metric: formatNumber(summary.averageReactions), label: "AVERAGE REACTIONS PER POST",
+      foot: summary.medianReactions == null ? "MEDIAN REACTIONS: NOT AVAILABLE" : `MEDIAN REACTIONS: ${formatNumber(summary.medianReactions)}`
+    },
+    {
+      number: "12", kicker: "THE LAST LIGHT", variant: "finale",
+      title: <>Some moments<br /><em>become memories.</em></>,
+      copy: "One archive. Countless little signals. A story that belongs to everyone who made this year what it was.",
+      metric: "2026", label: "THANK YOU FOR BEING PART OF IT",
+      foot: channel?.name ? channel.name.toUpperCase() : "CHANNEL WRAPPED · THE FIRST ANNIVERSARY"
+    }
+  ];
+
+  return (
+    <div className="screen-stack lastlight-screen">
+      <section className="lastlight-cover">
+        <div className="ll-cover-orbit ll-orbit-a" />
+        <div className="ll-cover-orbit ll-orbit-b" />
+        <div className="ll-glow ll-glow-one" />
+        <div className="ll-glow ll-glow-two" />
+        <div className="ll-cover-top"><span>CHANNEL WRAPPED</span><span>THE FIRST ANNIVERSARY / 2026</span></div>
+        <div className="ll-cover-main">
+          <div className="ll-cover-kicker"><i /> A YEAR, IN RETROSPECT <i /></div>
+          <h1>THE LAST LIGHT<br /><em>OF THE YEAR.</em></h1>
+          <p>{hasArchive ? `${channelName} — a year of messages, reactions and moments worth remembering.` : "A year of little signals, shared moments and stories waiting to be uncovered."}</p>
+          <a className="ll-scroll-cue" href="#lastlight-chapters"><span>SCROLL TO REMEMBER</span><ArrowDown size={15} /></a>
+        </div>
+        <div className="ll-cover-bottom"><span>DEC 21, 2025 — DEC 21, 2026</span><span>{hasArchive ? "ARCHIVE CONNECTED" : "PREVIEW / AWAITING ARCHIVE"}</span></div>
+        <span className="ll-cover-star ll-star-one">✳</span>
+        <span className="ll-cover-star ll-star-two">✦</span>
+        <span className="ll-cover-star ll-star-three">·</span>
+      </section>
+
+      <section className="ll-introduction" id="lastlight-chapters">
+        <div className="ll-intro-index">01 / THE YEAR IN REVIEW</div>
+        <div>
+          <h2>A year doesn't<br /><em>simply disappear.</em></h2>
+          <p>It leaves traces. A post someone saved. A reaction that became a running joke. A quiet day, followed by a very loud one. This is an archive of those traces, told one chapter at a time.</p>
+        </div>
+        <div className="ll-intro-stamp"><span>12</span><small>CHAPTERS<br />ONE YEAR</small></div>
+      </section>
+
+      <div className="ll-story-heading">
+        <div className="eyebrow">THE ARCHIVE / 2025—26</div>
+        <h2>Twelve ways<br /><em>to remember.</em></h2>
+        <p>Scroll slowly. Let each chapter settle over the last.</p>
       </div>
-      <div className="story-index"><span>{String(slide + 1).padStart(2, "0")}</span><div><strong>{current.eyebrow}</strong><p>Move through the preview one chapter at a time.</p></div><div className="story-arrows"><button onClick={previous} disabled={slide === 0}><ArrowLeft size={16} /></button><button onClick={next} disabled={slide === demoSlides.length - 1}><ArrowRight size={16} /></button></div></div>
+
+      <div className="ll-exhibit-stack">
+        {chapters.map((chapter, index) => (
+          <article
+            className={`ll-exhibit ll-exhibit-${chapter.variant}`}
+            key={chapter.number}
+            id={`lastlight-chapter-${chapter.number}`}
+            style={{ "--depth": index } as React.CSSProperties}
+          >
+            <div className="ll-exhibit-head">
+              <span>{chapter.number} / 12</span>
+              <span>{chapter.kicker}</span>
+              <span>✳</span>
+            </div>
+            <div className="ll-exhibit-body">
+              <div className="ll-exhibit-copy">
+                <h3>{chapter.title}</h3>
+                <p>{chapter.copy}</p>
+                {chapter.visual}
+              </div>
+              <div className="ll-exhibit-metric">
+                <strong>{chapter.metric}</strong>
+                <span>{chapter.label}</span>
+              </div>
+            </div>
+            <div className="ll-exhibit-foot">
+              <span>{chapter.foot}</span>
+              <span>CHANNEL WRAPPED · 2026</span>
+            </div>
+            <span className="ll-exhibit-orb ll-exhibit-orb-a" />
+            <span className="ll-exhibit-orb ll-exhibit-orb-b" />
+          </article>
+        ))}
+      </div>
+
+      <section className="ll-closing">
+        <div className="ll-closing-stars">✦ &nbsp; ✳ &nbsp; ✧</div>
+        <div className="eyebrow">THE YEAR MAY END. THE STORY DOESN'T.</div>
+        <h2>Thank you for<br /><em>making it matter.</em></h2>
+        <p>{channelName} · December 2026</p>
+        <div className="ll-closing-rule" />
+        <span>THE LAST LIGHT OF THE YEAR</span>
+      </section>
+
+      <div className="wrapped-note"><Info size={16} />{hasArchive ? "This experience uses the archive currently collected. Chapters requiring message-level or per-post data stay clearly marked until those records are available." : "This is the visual preview. Real counts and highlights will appear as soon as channel history is collected."}</div>
+      <div className="wrapped-footer"><span>{formatNumber(summary.totalPosts)} posts currently recorded</span><span>12 CHAPTERS / ONE YEAR</span></div>
     </div>
-    <div className="wrapped-note"><Info size={16} />This preview uses illustrative copy and symbols only. Real counts, rankings and highlights will replace it after your channel archive is collected.</div>
-    <div className="wrapped-footer"><span>{formatNumber(summary.totalPosts)} posts currently recorded</span><button className="button button-tonal" onClick={() => setSlide(0)}><RotateCcw size={16} />Restart preview</button></div>
-  </div>;
+  );
 }
 
 function CollectionStudio({ connected, qrAvailable, collection, channel, onClose, onChanged, notify }: {
