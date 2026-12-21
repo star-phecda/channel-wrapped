@@ -116,18 +116,55 @@ export class HistoricalCollector {
         let attempt = 0;
         while (attempt < MAX_RETRIES) {
           try {
-            const socket = whatsapp.getSocket();
-            console.info("[collector] Fetching newsletter batch", {
+            const socket = whatsapp.getSocket() as unknown as {
+              query: (node: {
+                tag: string;
+                attrs: Record<string, string>;
+                content: Array<{ tag: string; attrs: Record<string, string> }>;
+              }) => Promise<unknown>;
+              generateMessageTag: () => string;
+            };
+            // Baileys 7.2.4 still sends the obsolete <message_updates> request
+            // addressed to the channel JID. WhatsApp Web expects the newer
+            // <iq to="s.whatsapp.net"><messages type="jid" jid="..."/></iq> form.
+            // The upstream fix for this exact timeout is in Baileys PR #2620,
+            // but it is not merged into the published package, so issue it here.
+            console.info("[collector] Fetching newsletter batch with WA Web messages query", {
               channelId: state.channelId,
               count: BATCH_SIZE,
-              since: state.periodStart,
               after: state.cursor
             });
-            raw = await socket.newsletterFetchMessages(state.channelId!, BATCH_SIZE, state.periodStart, state.cursor);
+            raw = await socket.query({
+              tag: "iq",
+              attrs: {
+                id: socket.generateMessageTag(),
+                type: "get",
+                to: "s.whatsapp.net",
+                xmlns: "newsletter"
+              },
+              content: [{
+                tag: "messages",
+                attrs: {
+                  type: "jid",
+                  jid: state.channelId!,
+                  count: String(BATCH_SIZE),
+                  ...(state.cursor > 0 ? { after: String(state.cursor) } : {})
+                }
+              }]
+            });
+            if (!raw || typeof raw !== "object") {
+              throw new Error("WhatsApp returned no response to the newsletter messages query. The server may have rejected the request or timed out.");
+            }
             break;
           } catch (error) {
             attempt++;
-            await store.setCollection({ retries: attempt, lastError: error instanceof Error ? error.message : "Newsletter fetch failed" });
+            const fetchError = error instanceof Error ? error.message : "Newsletter fetch failed";
+            console.warn("[collector] Newsletter history fetch failed", {
+              attempt,
+              maxRetries: MAX_RETRIES,
+              message: fetchError
+            });
+            await store.setCollection({ retries: attempt, lastError: fetchError });
             if (attempt >= MAX_RETRIES) {
               await store.setCollection({ status: "interrupted", lastError: "Fetch retries exhausted. The last completed batch is saved." });
               return;
