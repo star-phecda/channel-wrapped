@@ -779,6 +779,14 @@ function CollectionStudio({ connected, qrAvailable, collection, channel, onClose
       <section className="surface-card collector-main">
         <div className="collector-step"><span>01</span><div><h3>Connect WhatsApp</h3><p>Link your account using WhatsApp's official Linked Devices flow.</p></div><span className={`status-tag ${connected ? "success" : ""}`}>{connected ? "Connected" : "Needs connection"}</span></div>
         {!connected ? <button className="button button-dark" onClick={connect} disabled={working}><Wifi size={17} />{working ? "Starting…" : "Start connection"}<ArrowRight size={16} /></button> : <div className="connected-state"><CheckCircle2 size={20} />WhatsApp is linked to this private workspace.</div>}
+                <div className="phone-pairing">
+          <div className="collector-step"><span>OR</span><div><h3>Link with phone number</h3><p>Use WhatsApp's official phone-number linking flow instead of scanning a QR code.</p></div></div>
+          <div className="input-row">
+            <input type="tel" inputMode="numeric" autoComplete="tel" value={phoneNumber} onChange={e => setPhoneNumber(e.target.value.replace(/[^0-9]/g, ""))} placeholder="Country code + phone number" aria-label="WhatsApp phone number with country code" />
+            <button className="button button-tonal" onClick={requestPairing} disabled={!phoneNumber.trim() || working}>{working ? "Requesting…" : "Get pairing code"}</button>
+          </div>
+          {pairingCode && <div className="channel-confirm pairing-code-card"><div className="channel-avatar"><LockKeyhole size={20} /></div><div><strong>{pairingCode}</strong><span>On WhatsApp, open Linked Devices → Link a Device → Link with phone number.</span></div></div>}
+        </div>
         {qrAvailable && <div className="qr-placeholder"><div className="qr-inner">{qr ? <img src={qr} alt="WhatsApp link QR code" /> : <div className="qr-art"><Command size={46} /><span>QR</span></div>}</div><div><strong>Linked device ready</strong><p>QR codes are short-lived. Request a fresh code when pairing.</p><button className="text-button" onClick={getQr}>Show pairing QR <ArrowRight size={14} /></button></div></div>}
         <div className="step-divider" />
         <div className="collector-step"><span>02</span><div><h3>Identify your channel</h3><p>Paste the invite link. We'll resolve the channel through Baileys metadata.</p></div></div>
