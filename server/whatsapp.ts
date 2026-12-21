@@ -14,6 +14,15 @@ function inviteCode(value: string): string {
 
 export class WhatsAppManager {
   private socket: WASocket | null = null;
+  private pairingSignals = new WeakMap<WASocket, {
+    state: "qr" | "open" | null;
+    error: Error | null;
+    waiters: Array<{
+      resolve: (state: "qr" | "open") => void;
+      reject: (error: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }>;
+  }>();
   private socketReady = false;
   private auth: Awaited<ReturnType<typeof loadAuthState>> | null = null;
   private connecting: Promise<void> | null = null;
@@ -25,6 +34,44 @@ export class WhatsAppManager {
   private onReady: (() => Promise<void>) | null = null;
 
   setReadyHandler(handler: () => Promise<void>) { this.onReady = handler; }
+
+  private signalPairingReady(socket: WASocket, state: "qr" | "open") {
+    const signal = this.pairingSignals.get(socket);
+    if (!signal || signal.state || signal.error) return;
+    signal.state = state;
+    for (const waiter of signal.waiters.splice(0)) {
+      clearTimeout(waiter.timer);
+      waiter.resolve(state);
+    }
+  }
+
+  private signalPairingClosed(socket: WASocket, error: Error) {
+    const signal = this.pairingSignals.get(socket);
+    if (!signal || signal.state || signal.error) return;
+    signal.error = error;
+    for (const waiter of signal.waiters.splice(0)) {
+      clearTimeout(waiter.timer);
+      waiter.reject(error);
+    }
+  }
+
+  private waitForPairingReady(socket: WASocket, timeoutMs = 25_000): Promise<"qr" | "open"> {
+    const signal = this.pairingSignals.get(socket);
+    if (!signal) return Promise.reject(new Error("WhatsApp connection is not ready for pairing. Start a fresh connection."));
+    if (signal.state) return Promise.resolve(signal.state);
+    if (signal.error) return Promise.reject(signal.error);
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        resolve,
+        reject,
+        timer: setTimeout(() => {
+          signal.waiters = signal.waiters.filter(item => item !== waiter);
+          reject(new Error("Timed out waiting for WhatsApp to become ready for pairing. Retry once the server connection settles."));
+        }, timeoutMs)
+      };
+      signal.waiters.push(waiter);
+    });
+  }
 
   isSocketReady(): boolean {
     return Boolean(this.socket && this.socketReady && !this.socket.ws.isClosed);
@@ -95,6 +142,7 @@ export class WhatsAppManager {
       markOnlineOnConnect: false
     });
     this.socket = socket;
+    this.pairingSignals.set(socket, { state: null, error: null, waiters: [] });
     console.info("[whatsapp] Baileys socket created; waiting for WhatsApp connection updates.");
     // Persist status without blocking socket creation or the HTTP request.
     void store.setConnection({ status: "connecting", connected: false, qr: null, pairingCode: null, lastError: null })
@@ -102,10 +150,13 @@ export class WhatsAppManager {
     socket.ev.on("creds.update", () => { void auth.saveCreds(); });
     socket.ev.on("connection.update", update => {
       if (update.qr) {
+        this.signalPairingReady(socket, "qr");
         console.info("[whatsapp] WhatsApp emitted a linking QR code.");
-        void store.setConnection({ status: "qr", connected: false, qr: update.qr, lastError: null });
+        void store.setConnection({ status: "qr", connected: false, qr: update.qr, lastError: null })
+          .catch(error => console.error("[whatsapp] Could not persist QR state:", error instanceof Error ? error.message : error));
       }
       if (update.connection === "open") {
+        this.signalPairingReady(socket, "open");
         console.info("[whatsapp] WhatsApp connection opened successfully.");
         this.socketReady = true;
         this.reconnectAttempts = 0;
@@ -117,9 +168,11 @@ export class WhatsAppManager {
         this.socketReady = false;
         this.socket = null;
         const statusCode = (update.lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode;
+        this.signalPairingClosed(socket, new Error(`WhatsApp connection closed (${statusCode || "unknown"}) before pairing became ready.`));
         console.warn("[whatsapp] WhatsApp connection closed.", statusCode || "no status code");
         if (this.manualClose) {
-          void store.setConnection({ status: "disconnected", connected: false, qr: null, pairingCode: null });
+          void store.setConnection({ status: "disconnected", connected: false, qr: null, pairingCode: null })
+            .catch(error => console.error("[whatsapp] Could not persist disconnected state:", error instanceof Error ? error.message : error));
           return;
         }
         if (statusCode === DisconnectReason.loggedOut || statusCode === DisconnectReason.forbidden) {
@@ -128,10 +181,12 @@ export class WhatsAppManager {
           return;
         }
         if (statusCode === DisconnectReason.connectionReplaced) {
-          void store.setConnection({ status: "replaced", connected: false, qr: null, lastError: "This session was replaced by another linked device." });
+          void store.setConnection({ status: "replaced", connected: false, qr: null, lastError: "This session was replaced by another linked device." })
+            .catch(error => console.error("[whatsapp] Could not persist replaced state:", error instanceof Error ? error.message : error));
           return;
         }
-        void store.setConnection({ status: "reconnecting", connected: false, qr: null, lastError: statusCode ? `Connection closed (${statusCode})` : "Connection interrupted" });
+        void store.setConnection({ status: "reconnecting", connected: false, qr: null, lastError: statusCode ? `Connection closed (${statusCode})` : "Connection interrupted" })
+          .catch(error => console.error("[whatsapp] Could not persist reconnecting state:", error instanceof Error ? error.message : error));
         this.scheduleReconnect();
       }
     });
@@ -184,24 +239,34 @@ export class WhatsAppManager {
       try {
         await auth.clear();
         this.authResetError = null;
-        await store.setConnection({
-          status: "logged_out",
-          connected: false,
-          qr: null,
-          pairingCode: null,
-          lastError: "WhatsApp rejected the previous session. Saved credentials were cleared. Pair this device again."
-        });
-        console.info("[whatsapp] Rejected WhatsApp credentials cleared from server-side storage.");
+        try {
+          await store.setConnection({
+            status: "logged_out",
+            connected: false,
+            qr: null,
+            pairingCode: null,
+            lastError: "WhatsApp rejected the previous session. Saved credentials were cleared. Pair this device again."
+          });
+        } catch (persistError) {
+          // Credential invalidation is the critical operation. A quota-limited status
+          // write must not block a fresh pairing once the old auth namespace is abandoned.
+          console.error("[whatsapp] Credentials were invalidated, but the connection status could not be persisted:", persistError instanceof Error ? persistError.message : persistError);
+        }
+        console.info("[whatsapp] Rejected WhatsApp credentials invalidated from active server-side storage.");
       } catch (error) {
         this.authResetError = error instanceof Error ? error.message : "Could not clear the rejected WhatsApp session.";
         console.error("[whatsapp] Could not clear rejected WhatsApp auth state:", this.authResetError);
-        await store.setConnection({
-          status: "failed",
-          connected: false,
-          qr: null,
-          pairingCode: null,
-          lastError: "WhatsApp rejected the saved session, but the server could not clear it. Check server storage before pairing again."
-        });
+        try {
+          await store.setConnection({
+            status: "failed",
+            connected: false,
+            qr: null,
+            pairingCode: null,
+            lastError: "WhatsApp rejected the saved session, but the server could not clear it. Check server storage before pairing again."
+          });
+        } catch (persistError) {
+          console.error("[whatsapp] Could not persist the auth-reset failure state:", persistError instanceof Error ? persistError.message : persistError);
+        }
       }
     })();
     this.authReset = reset;
@@ -215,13 +280,47 @@ export class WhatsAppManager {
   async requestPairingCode(phoneNumber: string): Promise<string> {
     const normalized = phoneNumber.replace(/[^0-9]/g, "");
     if (normalized.length < 8 || normalized.length > 15) throw new Error("Enter a phone number with country code, digits only.");
-    if (this.authReset) await this.authReset;
-    if (this.authResetError) throw new Error("The rejected WhatsApp session could not be cleared. Check server storage before requesting another code.");
-    await this.connect();
-    if (!this.socket) throw new Error("WhatsApp socket is not ready yet. Wait for the connection request to initialize.");
-    const code = await this.socket.requestPairingCode(normalized);
-    await store.setConnection({ status: "qr", pairingCode: code, qr: null });
-    return code;
+
+    let resetRetries = 0;
+    while (true) {
+      if (this.authReset) await this.authReset;
+      if (this.authResetError) throw new Error("The rejected WhatsApp session could not be cleared. Check server storage before requesting another code.");
+      await this.connect();
+      const socket = this.socket;
+      if (!socket) throw new Error("WhatsApp socket could not be initialized. Retry the connection.");
+
+      let signal: "qr" | "open";
+      try {
+        // Baileys requires the pairing request to wait until its QR/connecting event.
+        signal = await this.waitForPairingReady(socket);
+      } catch (error) {
+        if (this.authReset) {
+          await this.authReset;
+          if (this.authResetError) throw new Error("The rejected WhatsApp session could not be cleared. Check server storage before requesting another code.");
+          if (resetRetries < 1) { resetRetries++; continue; }
+        }
+        throw error;
+      }
+
+      if (signal === "open") throw new Error("WhatsApp is already connected on the server. A new pairing code is not needed.");
+      if (socket !== this.socket || socket.ws.isClosed) {
+        if (this.authReset) {
+          await this.authReset;
+          if (!this.authResetError && resetRetries < 1) { resetRetries++; continue; }
+        }
+        throw new Error("WhatsApp disconnected before the pairing code could be requested. Retry the connection.");
+      }
+
+      const code = await socket.requestPairingCode(normalized);
+      try {
+        await store.setConnection({ status: "qr", connected: false, pairingCode: code, qr: null, lastError: null });
+      } catch (error) {
+        // The code is already generated. Do not turn a transient Firestore status-write
+        // failure into a failed pairing response; the API can still return the code.
+        console.error("[whatsapp] Pairing code generated but its status could not be persisted:", error instanceof Error ? error.message : error);
+      }
+      return code;
+    }
   }
 
   async getQrData(): Promise<string | null> {

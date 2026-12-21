@@ -194,6 +194,7 @@ class LocalStore {
 }
 
 class FirestoreStore {
+  private connectionCache: ConnectionState | null = null;
   constructor(private db: Firestore) {}
   async getChannel(): Promise<ChannelInfo | null> {
     const snapshot = await this.db.collection("channels").limit(1).get();
@@ -242,13 +243,20 @@ class FirestoreStore {
     await this.db.collection("collectionSessions").doc("active").set({ ...(clean(patch) as Record<string, unknown>), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
   }
   async getConnection(): Promise<ConnectionState> {
+    if (this.connectionCache) return this.connectionCache;
     const snapshot = await this.db.collection("privateState").doc("connection").get();
-    return snapshot.exists
+    this.connectionCache = snapshot.exists
       ? snapshot.data() as ConnectionState
       : { status: "disconnected", connected: false, updatedAt: new Date().toISOString(), qr: null, pairingCode: null };
+    return this.connectionCache;
   }
   async setConnection(patch: Partial<ConnectionState>) {
-    await this.db.collection("privateState").doc("connection").set({ ...(clean(patch) as Record<string, unknown>), updatedAt: new Date().toISOString() }, { merge: true });
+    const current = await this.getConnection();
+    const updatedAt = new Date().toISOString();
+    // Update runtime state before the remote write so the live UI remains accurate
+    // even if Firestore temporarily rejects a status write because of quota limits.
+    this.connectionCache = { ...current, ...patch, updatedAt };
+    await this.db.collection("privateState").doc("connection").set({ ...(clean(patch) as Record<string, unknown>), updatedAt }, { merge: true });
   }
   async saveReactionEvent(event: ReactionEventRecord) {
     await this.db.collection("reactionEvents").doc(hash(event.id)).set(clean(event) as Record<string, unknown>, { merge: true });

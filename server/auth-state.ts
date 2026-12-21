@@ -1,4 +1,4 @@
-import { randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
+import { randomBytes, randomUUID, createCipheriv, createDecipheriv } from "node:crypto";
 import path from "node:path";
 import { rm } from "node:fs/promises";
 import pino from "pino";
@@ -34,8 +34,15 @@ async function firestoreAuthState(): Promise<{ state: AuthenticationState; saveC
   if (!firestore) throw new Error("Firestore is not configured.");
   const key = encryptionKey();
   const root = firestore.collection("privateState").doc("whatsappAuth");
-  const keyCollection = root.collection("keys");
-  const authDoc = await root.get();
+  const rootSnapshot = await root.get();
+  const savedGeneration = rootSnapshot.data()?.generation;
+  // Existing deployments stored creds and keys directly on the root document.
+  // Continue reading that legacy layout, then isolate fresh sessions under a
+  // generation-specific document so late writes from an old socket cannot leak in.
+  const generation = typeof savedGeneration === "string" && savedGeneration ? savedGeneration : "legacy";
+  const authDocument = generation === "legacy" ? root : root.collection("sessions").doc(generation);
+  const authDoc = generation === "legacy" ? rootSnapshot : await authDocument.get();
+  const keyCollection = authDocument.collection("keys");
   const creds = authDoc.exists && typeof authDoc.data()?.sealed === "string"
     ? deserialize<AuthenticationState["creds"]>(unseal(authDoc.data()!.sealed as string, key))
     : initAuthCreds();
@@ -69,13 +76,10 @@ async function firestoreAuthState(): Promise<{ state: AuthenticationState; saveC
       }
     },
     clear: async () => {
-      const snapshots = await keyCollection.get();
-      for (let start = 0; start < snapshots.docs.length; start += 400) {
-        const batch = firestore!.batch();
-        snapshots.docs.slice(start, start + 400).forEach(doc => batch.delete(doc.ref));
-        await batch.commit();
-      }
-      await root.delete();
+      // Atomically abandon the old key collection. Old keys become unreachable,
+      // and the next loadAuthState() starts with fresh credentials without an
+      // expensive full-collection read/delete during a pairing request.
+      await root.set({ generation: randomUUID(), updatedAt: new Date().toISOString() }, { merge: true });
     },
     listIds: async function* <T extends SignalDataType>(type: T) {
       const snapshot = await keyCollection.where("type", "==", type).get();
@@ -92,7 +96,7 @@ async function firestoreAuthState(): Promise<{ state: AuthenticationState; saveC
 
   return {
     state: { creds, keys: makeCacheableSignalKeyStore(keys, pino({ level: "silent" })) },
-    saveCreds: async () => { await root.set({ sealed: seal(serialize(creds), key), updatedAt: new Date().toISOString() }, { merge: true }); },
+    saveCreds: async () => { await authDocument.set({ sealed: seal(serialize(creds), key), updatedAt: new Date().toISOString() }, { merge: true }); },
     clear: async () => keys.clear?.()
   };
 }
