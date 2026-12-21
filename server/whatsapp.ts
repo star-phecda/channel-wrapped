@@ -20,6 +20,8 @@ export class WhatsAppManager {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempts = 0;
   private manualClose = false;
+  private authReset: Promise<void> | null = null;
+  private authResetError: string | null = null;
   private onReady: (() => Promise<void>) | null = null;
 
   setReadyHandler(handler: () => Promise<void>) { this.onReady = handler; }
@@ -69,6 +71,8 @@ export class WhatsAppManager {
   }
 
   async connect() {
+    if (this.authReset) await this.authReset;
+    if (this.authResetError) throw new Error(this.authResetError);
     if (this.connecting) return this.connecting;
     if (this.socket && !this.socket.ws.isClosed) return;
     this.socket = null;
@@ -119,7 +123,8 @@ export class WhatsAppManager {
           return;
         }
         if (statusCode === DisconnectReason.loggedOut || statusCode === DisconnectReason.forbidden) {
-          void store.setConnection({ status: "logged_out", connected: false, qr: null, lastError: "WhatsApp session was logged out. Pair this device again." });
+          console.warn("[whatsapp] WhatsApp rejected the saved auth state. Clearing it before another pairing attempt.");
+          void this.invalidateRejectedAuth(auth);
           return;
         }
         if (statusCode === DisconnectReason.connectionReplaced) {
@@ -171,9 +176,47 @@ export class WhatsAppManager {
     }, delay);
   }
 
+  private async invalidateRejectedAuth(auth: Awaited<ReturnType<typeof loadAuthState>>) {
+    if (this.authReset) return this.authReset;
+    this.socketReady = false;
+    if (this.auth === auth) this.auth = null;
+    const reset = (async () => {
+      try {
+        await auth.clear();
+        this.authResetError = null;
+        await store.setConnection({
+          status: "logged_out",
+          connected: false,
+          qr: null,
+          pairingCode: null,
+          lastError: "WhatsApp rejected the previous session. Saved credentials were cleared. Pair this device again."
+        });
+        console.info("[whatsapp] Rejected WhatsApp credentials cleared from server-side storage.");
+      } catch (error) {
+        this.authResetError = error instanceof Error ? error.message : "Could not clear the rejected WhatsApp session.";
+        console.error("[whatsapp] Could not clear rejected WhatsApp auth state:", this.authResetError);
+        await store.setConnection({
+          status: "failed",
+          connected: false,
+          qr: null,
+          pairingCode: null,
+          lastError: "WhatsApp rejected the saved session, but the server could not clear it. Check server storage before pairing again."
+        });
+      }
+    })();
+    this.authReset = reset;
+    try {
+      await reset;
+    } finally {
+      if (this.authReset === reset) this.authReset = null;
+    }
+  }
+
   async requestPairingCode(phoneNumber: string): Promise<string> {
     const normalized = phoneNumber.replace(/[^0-9]/g, "");
     if (normalized.length < 8 || normalized.length > 15) throw new Error("Enter a phone number with country code, digits only.");
+    if (this.authReset) await this.authReset;
+    if (this.authResetError) throw new Error("The rejected WhatsApp session could not be cleared. Check server storage before requesting another code.");
     await this.connect();
     if (!this.socket) throw new Error("WhatsApp socket is not ready yet. Wait for the connection request to initialize.");
     const code = await this.socket.requestPairingCode(normalized);
