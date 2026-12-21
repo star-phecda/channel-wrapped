@@ -48,6 +48,7 @@ export class WhatsAppManager {
 
   private async openSocket() {
     const auth = await this.ensureAuth();
+    console.info("[whatsapp] Opening Baileys socket with saved server-side auth state.");
     const socket = makeWASocket({
       auth: auth.state,
       logger: pino({ level: process.env.BAILEYS_LOG_LEVEL || "silent" }),
@@ -57,15 +58,18 @@ export class WhatsAppManager {
       markOnlineOnConnect: false
     });
     this.socket = socket;
+    console.info("[whatsapp] Baileys socket created; waiting for WhatsApp connection updates.");
     // Persist status without blocking socket creation or the HTTP request.
     void store.setConnection({ status: "connecting", connected: false, qr: null, pairingCode: null, lastError: null })
       .catch(error => console.error("[whatsapp] Could not persist connecting state:", error instanceof Error ? error.message : error));
     socket.ev.on("creds.update", () => { void auth.saveCreds(); });
     socket.ev.on("connection.update", update => {
       if (update.qr) {
+        console.info("[whatsapp] WhatsApp emitted a linking QR code.");
         void store.setConnection({ status: "qr", connected: false, qr: update.qr, lastError: null });
       }
       if (update.connection === "open") {
+        console.info("[whatsapp] WhatsApp connection opened successfully.");
         this.reconnectAttempts = 0;
         void store.setConnection({ status: "connected", connected: true, qr: null, pairingCode: null, lastError: null });
         if (this.onReady) void this.onReady();
@@ -73,6 +77,7 @@ export class WhatsAppManager {
       if (update.connection === "close") {
         this.socket = null;
         const statusCode = (update.lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode;
+        console.warn("[whatsapp] WhatsApp connection closed.", statusCode || "no status code");
         if (this.manualClose) {
           void store.setConnection({ status: "disconnected", connected: false, qr: null, pairingCode: null });
           return;

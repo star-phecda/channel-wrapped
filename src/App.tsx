@@ -772,6 +772,10 @@ function CollectionStudio({ connected, connectionStatus, connectionError, qrAvai
     catch (e) { setError(e instanceof Error ? e.message : "QR not available"); }
   };
   const requestPairing = () => run(async () => { const result = await api.pairingCode(phoneNumber); setPairingCode(result.code); }, "Pairing code generated");
+  useEffect(() => {
+    if (!qrAvailable || qr) return;
+    api.qr().then(result => setQr(result.qr)).catch(e => setError(e instanceof Error ? e.message : "QR not available"));
+  }, [qrAvailable, qr]);
   const resolve = () => run(async () => {
     const result = await api.resolveChannel(inviteUrl);
     notify(`Found ${result.channel.name}`);
@@ -787,7 +791,9 @@ function CollectionStudio({ connected, connectionStatus, connectionError, qrAvai
       <section className="surface-card collector-main">
         <div className="collector-step"><span>01</span><div><h3>Connect WhatsApp</h3><p>Link your account using WhatsApp's official Linked Devices flow.</p></div><span className={`status-tag ${connected ? "success" : ""}`}>{connected ? "Connected" : connectionStatus === "connecting" ? "Connecting" : connectionStatus === "qr" ? "Ready to link" : connectionStatus === "reconnecting" ? "Reconnecting" : connectionStatus === "failed" ? "Connection failed" : connectionStatus === "logged_out" ? "Link again" : "Needs connection"}</span></div>
         {!connected ? <button className="button button-dark" onClick={connect} disabled={working || ["connecting", "qr", "reconnecting"].includes(connectionStatus)}><Wifi size={17} />{working ? "Starting…" : connectionStatus === "connecting" ? "Connecting…" : connectionStatus === "qr" ? "Waiting for link…" : "Start connection"}<ArrowRight size={16} /></button> : <div className="connected-state"><CheckCircle2 size={20} />WhatsApp is linked to this private workspace.</div>}
-                <div className="phone-pairing">
+        {(error || connectionError) && <div className="error-banner connection-error"><Info size={16} />{error || connectionError}</div>}
+        {!connected && connectionStatus === "connecting" && <p className="muted-copy connection-hint">The server is opening your WhatsApp session. The linking code will appear here when WhatsApp responds.</p>}
+        <div className="phone-pairing">
           <div className="collector-step"><span>OR</span><div><h3>Link with phone number</h3><p>Use WhatsApp's official phone-number linking flow instead of scanning a QR code.</p></div></div>
           <div className="input-row">
             <input type="tel" inputMode="numeric" autoComplete="tel" value={phoneNumber} onChange={e => setPhoneNumber(e.target.value.replace(/[^0-9]/g, ""))} placeholder="Country code + phone number" aria-label="WhatsApp phone number with country code" />
@@ -808,7 +814,7 @@ function CollectionStudio({ connected, connectionStatus, connectionError, qrAvai
           <button className="button button-outline" disabled={working || !["paused", "interrupted"].includes(collection.status)} onClick={resume}><RefreshCw size={16} />Resume</button>
           <button className="button button-quiet" disabled={working || ["not_started", "completed"].includes(collection.status)} onClick={stop}><X size={16} />Stop</button>
         </div>
-        {(error || connectionError) && <div className="error-banner"><Info size={16} />{error || connectionError}</div>}
+        
       </section>
       <aside className="surface-card collector-aside">
         <div className="eyebrow">LIVE COLLECTION</div><h3>{statusLabel(collection.status)}</h3><div className="collector-status-icon">{collection.status === "collecting" ? <LoaderCircle className="spin" size={26} /> : <Activity size={26} />}</div>

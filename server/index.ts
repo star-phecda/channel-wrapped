@@ -93,9 +93,12 @@ app.get("/api/whatsapp/status", async (_req, res) => {
   res.json({ connected: state.connected, connection: state.status, qrAvailable: Boolean(state.qr), lastError: state.lastError || null });
 });
 app.post("/api/whatsapp/connect", (_req, res) => {
+  console.info("[whatsapp] Connection request received from the studio.");
   // A slow auth-store read must not leave the browser waiting on this request.
   res.status(202).json({ ok: true, started: true });
-  void whatsapp.connect().catch(async error => {
+  void whatsapp.connect().then(() => {
+    console.info("[whatsapp] Socket initialization finished; waiting for WhatsApp to emit QR or open.");
+  }).catch(async error => {
     const message = error instanceof Error ? error.message : "WhatsApp connection could not start.";
     console.error("[whatsapp] Connection start failed:", message);
     try {
