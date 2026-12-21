@@ -7,13 +7,13 @@ import type { StoredMessage } from "./types";
 
 const plain = (text: string) => Buffer.from(proto.Message.encode({ conversation: text }).finish());
 
-test("parses newsletter message nodes and advances from maximum numeric server_id regardless of array order", () => {
+test("parses newsletter message nodes and exposes both cursor bounds regardless of array order", () => {
   const input = {
     tag: "iq",
     attrs: {},
     content: [{
-      tag: "message_updates",
-      attrs: { count: "100", since: "1766275200", after: "0" },
+      tag: "messages",
+      attrs: { type: "jid", jid: "channel-id", count: "100", before: "100" },
       content: [
         { tag: "message", attrs: { server_id: "82", message_id: "post-82", t: "1766275300" }, content: [{ tag: "plaintext", attrs: {}, content: plain("newer post") }] },
         { tag: "message", attrs: { server_id: "71", message_id: "post-71", t: "1766275200" }, content: [{ tag: "plaintext", attrs: {}, content: plain("older post") }] }
@@ -22,6 +22,7 @@ test("parses newsletter message nodes and advances from maximum numeric server_i
   };
   const result = parseNewsletterPage(input, "channel-id");
   assert.equal(result.nodeCount, 2);
+  assert.equal(result.minServerId, 71);
   assert.equal(result.maxServerId, 82);
   assert.deepEqual(result.messages.map(message => message.text), ["newer post", "older post"]);
   assert.equal(result.missingServerIds, 0);
@@ -29,11 +30,12 @@ test("parses newsletter message nodes and advances from maximum numeric server_i
 
 test("retains raw records and reports missing numeric server IDs instead of inventing a cursor", () => {
   const result = parseNewsletterPage({
-    tag: "iq", attrs: {}, content: [{ tag: "message_updates", attrs: {}, content: [
+    tag: "iq", attrs: {}, content: [{ tag: "messages", attrs: {}, content: [
       { tag: "message", attrs: { message_id: "opaque-id", t: "1766275200" }, content: [{ tag: "plaintext", attrs: {}, content: plain("kept") }] }
     ] }]
   }, "channel-id");
   assert.equal(result.nodeCount, 1);
+  assert.equal(result.minServerId, null);
   assert.equal(result.maxServerId, null);
   assert.equal(result.missingServerIds, 1);
   assert.equal(result.messages[0].text, "kept");
@@ -42,7 +44,7 @@ test("retains raw records and reports missing numeric server IDs instead of inve
 
 test("deduplicates repeated newsletter message identifiers within one page", () => {
   const message = { tag: "message", attrs: { server_id: "9", message_id: "same-post", t: "1766275200" }, content: [{ tag: "plaintext", attrs: {}, content: plain("post") }] };
-  const result = parseNewsletterPage({ tag: "iq", attrs: {}, content: [{ tag: "message_updates", attrs: {}, content: [message, message] }] }, "channel-id");
+  const result = parseNewsletterPage({ tag: "iq", attrs: {}, content: [{ tag: "messages", attrs: {}, content: [message, message] }] }, "channel-id");
   assert.equal(result.nodeCount, 2);
   assert.equal(result.messages.length, 1);
 });

@@ -40,6 +40,7 @@ export interface CollectionState {
   periodStart: number;
   periodEnd: number;
   cursor: number;
+  cursorDirection?: "before";
   scanned: number;
   saved: number;
   lastCheckpointAt: string | null;

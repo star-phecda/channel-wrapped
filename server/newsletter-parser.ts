@@ -10,6 +10,7 @@ interface RawNode {
 export interface ParsedNewsletterPage {
   messages: StoredMessage[];
   nodeCount: number;
+  minServerId: number | null;
   maxServerId: number | null;
   missingServerIds: number;
 }
@@ -106,6 +107,7 @@ export function parseNewsletterPage(input: unknown, channelId: string): ParsedNe
   const all = walk(root);
   const nodes = all.filter(node => node.tag === "message" && Boolean(node.attrs?.server_id || node.attrs?.message_id));
   const unique = new Map<string, StoredMessage>();
+  let minServerId: number | null = null;
   let maxServerId: number | null = null;
   let missingServerIds = 0;
 
@@ -115,8 +117,10 @@ export function parseNewsletterPage(input: unknown, channelId: string): ParsedNe
     const messageId = attrs.message_id || serverId || null;
     const serverIdNumber = serverId && /^\d+$/.test(serverId) && Number.isSafeInteger(Number(serverId))
       ? Number(serverId) : null;
-    if (serverIdNumber !== null) maxServerId = maxServerId === null ? serverIdNumber : Math.max(maxServerId, serverIdNumber);
-    else missingServerIds++;
+    if (serverIdNumber !== null) {
+      minServerId = minServerId === null ? serverIdNumber : Math.min(minServerId, serverIdNumber);
+      maxServerId = maxServerId === null ? serverIdNumber : Math.max(maxServerId, serverIdNumber);
+    } else missingServerIds++;
 
     const protoMessage = decodePlaintext(node);
     const timestamp = timestampSeconds(attrs.t);
@@ -139,5 +143,5 @@ export function parseNewsletterPage(input: unknown, channelId: string): ParsedNe
     unique.set(record.id, record);
   }
 
-  return { messages: [...unique.values()], nodeCount: nodes.length, maxServerId, missingServerIds };
+  return { messages: [...unique.values()], nodeCount: nodes.length, minServerId, maxServerId, missingServerIds };
 }

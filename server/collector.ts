@@ -3,7 +3,7 @@ import { store } from "./storage";
 import { whatsapp } from "./whatsapp";
 import type { CollectionState } from "./types";
 
-const BATCH_SIZE = Math.min(500, Math.max(10, Number(process.env.COLLECTION_BATCH_SIZE || 100)));
+const BATCH_SIZE = Math.min(100, Math.max(10, Number(process.env.COLLECTION_BATCH_SIZE || 100)));
 const BATCH_DELAY = Math.max(250, Number(process.env.COLLECTION_BATCH_DELAY_MS || 1200));
 const MAX_RETRIES = Math.max(1, Number(process.env.MAX_COLLECTION_RETRIES || 5));
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -17,22 +17,38 @@ export class HistoricalCollector {
 
   async status() { return store.getCollection(); }
 
+  private async backwardCursor(channelId: string, state: CollectionState): Promise<number> {
+    if (state.cursorDirection === "before") return state.cursor;
+    // Older deployments persisted an `after` cursor at the newest server ID.
+    // Resume safely from the oldest already-saved ID instead of skipping history.
+    const messages = await store.getMessages(channelId);
+    const ids = messages
+      .map(message => message.serverIdNumber)
+      .filter((value): value is number => value !== null && Number.isSafeInteger(value) && value > 0);
+    return ids.reduce((oldest, id) => Math.min(oldest, id), Number.POSITIVE_INFINITY) === Number.POSITIVE_INFINITY
+      ? 0
+      : ids.reduce((oldest, id) => Math.min(oldest, id), Number.POSITIVE_INFINITY);
+  }
+
   async start() {
     const channel = await store.getChannel();
     if (!channel) throw new Error("Resolve a channel before starting historical collection.");
     if (!whatsapp.isSocketReady()) throw new Error("WhatsApp is still reconnecting on the server. Wait until the live connection is ready, then start collection.");
     if (this.running) return;
     const previous = await store.getCollection();
+    const sameChannel = previous.channelId === channel.id;
+    const cursor = sameChannel ? await this.backwardCursor(channel.id, previous) : 0;
     const next: CollectionState = {
       ...previous,
       status: "collecting",
       channelId: channel.id,
-      periodStart: previous.channelId === channel.id ? previous.periodStart : Math.floor(Date.UTC(2025, 11, 21) / 1000),
-      periodEnd: previous.channelId === channel.id ? previous.periodEnd : Math.floor(Date.UTC(2026, 11, 22) / 1000) - 1,
-      cursor: previous.channelId === channel.id ? previous.cursor : 0,
-      scanned: previous.channelId === channel.id ? previous.scanned : 0,
-      saved: previous.channelId === channel.id ? previous.saved : 0,
-      startedAt: previous.channelId === channel.id && previous.startedAt ? previous.startedAt : new Date().toISOString(),
+      periodStart: sameChannel ? previous.periodStart : Math.floor(Date.UTC(2025, 11, 21) / 1000),
+      periodEnd: sameChannel ? previous.periodEnd : Math.floor(Date.UTC(2026, 11, 22) / 1000) - 1,
+      cursor,
+      cursorDirection: "before",
+      scanned: sameChannel ? previous.scanned : 0,
+      saved: sameChannel ? previous.saved : 0,
+      startedAt: sameChannel && previous.startedAt ? previous.startedAt : new Date().toISOString(),
       lastError: null,
       completedAt: null,
       retries: 0
@@ -51,7 +67,8 @@ export class HistoricalCollector {
       return;
     }
     if (!whatsapp.isSocketReady()) throw new Error("WhatsApp is still reconnecting on the server. Collection will resume when the live connection returns.");
-    await store.setCollection({ status: "collecting", lastError: null });
+    const cursor = await this.backwardCursor(current.channelId, current);
+    await store.setCollection({ status: "collecting", cursor, cursorDirection: "before", lastError: null });
     this.pauseRequested = false;
     this.stopRequested = false;
     this.launch();
@@ -124,15 +141,13 @@ export class HistoricalCollector {
               }) => Promise<unknown>;
               generateMessageTag: () => string;
             };
-            // Baileys 7.2.4 still sends the obsolete <message_updates> request
-            // addressed to the channel JID. WhatsApp Web expects the newer
-            // <iq to="s.whatsapp.net"><messages type="jid" jid="..."/></iq> form.
-            // The upstream fix for this exact timeout is in Baileys PR #2620,
-            // but it is not merged into the published package, so issue it here.
-            console.info("[collector] Fetching newsletter batch with WA Web messages query", {
+            // Historical traversal uses an exclusive `before` server-ID cursor.
+            // `after` walks toward newer posts and was the reason collection stopped
+            // after the latest 107 records instead of moving into older history.
+            console.info("[collector] Fetching newsletter history batch with backward cursor", {
               channelId: state.channelId,
               count: BATCH_SIZE,
-              after: state.cursor
+              before: state.cursor || null
             });
             raw = await socket.query({
               tag: "iq",
@@ -148,7 +163,7 @@ export class HistoricalCollector {
                   type: "jid",
                   jid: state.channelId!,
                   count: String(BATCH_SIZE),
-                  ...(state.cursor > 0 ? { after: String(state.cursor) } : {})
+                  ...(state.cursor > 0 ? { before: String(state.cursor) } : {})
                 }
               }]
             });
@@ -185,45 +200,63 @@ export class HistoricalCollector {
           parsedMessages: page.messages.length,
           missingServerIds: page.missingServerIds
         });
+        const hasMessagesContainer = Boolean(root && Array.isArray(root.content) && root.content.some((item: unknown) => item && typeof item === "object" && (item as { tag?: string }).tag === "messages"));
+        if (!hasMessagesContainer) {
+          await store.setCollection({ status: "interrupted", lastCheckpointAt: new Date().toISOString(), lastError: "WhatsApp returned an unexpected newsletter history response without a messages container. Existing posts were preserved." });
+          return;
+        }
         if (!page.nodeCount || !page.messages.length) {
           await store.setCollection({ status: "completed", lastCheckpointAt: new Date().toISOString(), completedAt: new Date().toISOString(), lastError: null });
           return;
         }
-        const saved = await store.upsertMessages(page.messages);
+
+        const timestamps = page.messages
+          .map(message => message.timestamp)
+          .filter((value): value is number => value !== null && Number.isSafeInteger(value));
+        const oldestTimestamp = timestamps.length ? Math.min(...timestamps) : null;
+        const inPeriod = page.messages.filter(message => message.timestamp === null || (message.timestamp >= state.periodStart && message.timestamp <= state.periodEnd));
+        const saved = await store.upsertMessages(inPeriod);
         const scanned = state.scanned + page.nodeCount;
-        console.info("[collector] Newsletter batch saved", {
+        const savedTotal = state.saved + saved;
+        console.info("[collector] Newsletter history batch saved", {
           scannedThisBatch: page.nodeCount,
+          inPeriodThisBatch: inPeriod.length,
           newlySavedThisBatch: saved,
           scannedTotal: scanned,
-          savedTotal: state.saved + saved
+          savedTotal,
+          oldestServerId: page.minServerId,
+          newestServerId: page.maxServerId,
+          oldestTimestamp
         });
-        const savedTotal = state.saved + saved;
-        const nextCursor = page.maxServerId;
+        const nextCursor = page.minServerId;
 
-        if (nextCursor === null || nextCursor <= state.cursor) {
+        if (nextCursor === null || (state.cursor > 0 && nextCursor >= state.cursor)) {
           await store.setCollection({
             status: "interrupted",
             scanned, saved: savedTotal,
             lastCheckpointAt: new Date().toISOString(),
-            lastError: "No advancing numeric server_id was returned. Collection paused to prevent an infinite pagination loop; stored posts were preserved."
+            lastError: "The oldest numeric server_id did not move backward. Collection paused to prevent duplicate-page looping; stored posts were preserved."
           });
           return;
         }
 
+        const reachedPeriodStart = oldestTimestamp !== null && oldestTimestamp < state.periodStart;
+        const checkpointAt = new Date().toISOString();
         await store.setCollection({
-          status: this.stopRequested ? "interrupted" : this.pauseRequested ? "paused" : "collecting",
+          status: this.stopRequested ? "interrupted" : this.pauseRequested ? "paused" : reachedPeriodStart ? "completed" : "collecting",
           scanned,
           saved: savedTotal,
           cursor: nextCursor,
-          lastCheckpointAt: new Date().toISOString(),
+          cursorDirection: "before",
+          lastCheckpointAt: checkpointAt,
+          completedAt: reachedPeriodStart ? checkpointAt : null,
           lastError: this.stopRequested ? "Stopped by user. The last completed batch is safe to resume." : page.missingServerIds ? `${page.missingServerIds} message record(s) lacked numeric server_id values; raw records were retained.` : null,
           retries: 0
         });
 
-        if (this.stopRequested || this.pauseRequested) return;
+        if (this.stopRequested || this.pauseRequested || reachedPeriodStart) return;
         if (page.nodeCount < BATCH_SIZE) {
-          await store.setCollection({ status: "completed", completedAt: new Date().toISOString(), lastError: null });
-          return;
+          console.info("[collector] WhatsApp returned a short history page; continuing with the before cursor.", { returned: page.nodeCount, before: nextCursor });
         }
         await sleep(BATCH_DELAY);
       }
