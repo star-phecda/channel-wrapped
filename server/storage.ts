@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { cert, getApps, initializeApp } from "firebase-admin/app";
@@ -26,6 +27,23 @@ function hash(value: string): string {
 }
 
 function initializeFirestore(): Firestore | null {
+  const serviceAccountPath = process.env.FIREBASE_SERVICE_ACCOUNT_FILE;
+  if (serviceAccountPath) {
+    const serviceAccount = JSON.parse(readFileSync(serviceAccountPath, "utf8")) as {
+      project_id?: string;
+      client_email?: string;
+      private_key?: string;
+    };
+    const projectId = serviceAccount.project_id;
+    const clientEmail = serviceAccount.client_email;
+    const privateKey = serviceAccount.private_key?.replace(/\\n/g, "\n");
+    if (!projectId || !clientEmail || !privateKey) {
+      throw new Error("Firebase service-account file is missing required fields.");
+    }
+    const app = getApps()[0] || initializeApp({ credential: cert({ projectId, clientEmail, privateKey }) });
+    return getFirestore(app);
+  }
+
   const projectId = process.env.FIREBASE_PROJECT_ID;
   const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
   const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, "\n");
