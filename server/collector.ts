@@ -13,12 +13,14 @@ export class HistoricalCollector {
   private pauseRequested = false;
   private stopRequested = false;
   private runPromise: Promise<void> | null = null;
+  private resumeRequested = false;
 
   async status() { return store.getCollection(); }
 
   async start() {
     const channel = await store.getChannel();
     if (!channel) throw new Error("Resolve a channel before starting historical collection.");
+    if (!whatsapp.isSocketReady()) throw new Error("WhatsApp is still reconnecting on the server. Wait until the live connection is ready, then start collection.");
     if (this.running) return;
     const previous = await store.getCollection();
     const next: CollectionState = {
@@ -44,7 +46,11 @@ export class HistoricalCollector {
   async resume() {
     const current = await store.getCollection();
     if (!current.channelId) throw new Error("No channel is selected.");
-    if (this.running) return;
+    if (this.running) {
+      this.resumeRequested = true;
+      return;
+    }
+    if (!whatsapp.isSocketReady()) throw new Error("WhatsApp is still reconnecting on the server. Collection will resume when the live connection returns.");
     await store.setCollection({ status: "collecting", lastError: null });
     this.pauseRequested = false;
     this.stopRequested = false;
@@ -82,6 +88,14 @@ export class HistoricalCollector {
     this.runPromise = this.run().finally(() => {
       this.running = false;
       this.runPromise = null;
+      if (this.resumeRequested) {
+        this.resumeRequested = false;
+        void this.resume().catch(error => {
+          const message = error instanceof Error ? error.message : "Collection could not resume after reconnection.";
+          console.error("[collector] Deferred resume failed:", message);
+          void store.setCollection({ status: "interrupted", lastError: message });
+        });
+      }
     });
   }
 
@@ -91,13 +105,24 @@ export class HistoricalCollector {
         const state = await store.getCollection();
         if (this.stopRequested || state.status === "interrupted") return;
         if (this.pauseRequested || state.status === "paused") return;
-        if (!whatsapp.getSocket()) return;
+        if (!whatsapp.isSocketReady()) {
+          const message = "WhatsApp disconnected before the next batch. The saved checkpoint is safe; collection will resume automatically after reconnection.";
+          console.warn("[collector]", message);
+          await store.setCollection({ status: "interrupted", lastError: message });
+          return;
+        }
 
         let raw: unknown;
         let attempt = 0;
         while (attempt < MAX_RETRIES) {
           try {
             const socket = whatsapp.getSocket();
+            console.info("[collector] Fetching newsletter batch", {
+              channelId: state.channelId,
+              count: BATCH_SIZE,
+              since: state.periodStart,
+              after: state.cursor
+            });
             raw = await socket.newsletterFetchMessages(state.channelId!, BATCH_SIZE, state.periodStart, state.cursor);
             break;
           } catch (error) {
@@ -112,12 +137,29 @@ export class HistoricalCollector {
         }
 
         const page = parseNewsletterPage(raw, state.channelId!);
+        const root = raw && typeof raw === "object" ? raw as { tag?: string; content?: unknown } : null;
+        const childTags = root && Array.isArray(root.content)
+          ? root.content.map((item: unknown) => item && typeof item === "object" ? (item as { tag?: string }).tag || "untagged" : "unknown")
+          : [];
+        console.info("[collector] Newsletter batch parsed", {
+          rootTag: root?.tag || "unknown",
+          childTags,
+          messageNodes: page.nodeCount,
+          parsedMessages: page.messages.length,
+          missingServerIds: page.missingServerIds
+        });
         if (!page.nodeCount || !page.messages.length) {
           await store.setCollection({ status: "completed", lastCheckpointAt: new Date().toISOString(), completedAt: new Date().toISOString(), lastError: null });
           return;
         }
         const saved = await store.upsertMessages(page.messages);
         const scanned = state.scanned + page.nodeCount;
+        console.info("[collector] Newsletter batch saved", {
+          scannedThisBatch: page.nodeCount,
+          newlySavedThisBatch: saved,
+          scannedTotal: scanned,
+          savedTotal: state.saved + saved
+        });
         const savedTotal = state.saved + saved;
         const nextCursor = page.maxServerId;
 

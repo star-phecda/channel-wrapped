@@ -14,6 +14,7 @@ function inviteCode(value: string): string {
 
 export class WhatsAppManager {
   private socket: WASocket | null = null;
+  private socketReady = false;
   private auth: Awaited<ReturnType<typeof loadAuthState>> | null = null;
   private connecting: Promise<void> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -23,9 +24,21 @@ export class WhatsAppManager {
 
   setReadyHandler(handler: () => Promise<void>) { this.onReady = handler; }
 
+  isSocketReady(): boolean {
+    return Boolean(this.socket && this.socketReady && !this.socket.ws.isClosed);
+  }
+
   async status() {
     const state = await store.getConnection();
-    return { ...state, connected: state.status === "connected" };
+    const connected = this.isSocketReady();
+    return {
+      ...state,
+      status: connected ? "connected" : state.status === "connected" ? "reconnecting" : state.status,
+      connected,
+      lastError: connected ? null : state.status === "connected"
+        ? state.lastError || "The saved session exists, but the live server connection is not open yet."
+        : state.lastError
+    };
   }
 
   private async ensureAuth() {
@@ -57,7 +70,9 @@ export class WhatsAppManager {
 
   async connect() {
     if (this.connecting) return this.connecting;
-    if (this.socket) return;
+    if (this.socket && !this.socket.ws.isClosed) return;
+    this.socket = null;
+    this.socketReady = false;
     this.manualClose = false;
     this.connecting = this.openSocket().finally(() => { this.connecting = null; });
     return this.connecting;
@@ -65,6 +80,7 @@ export class WhatsAppManager {
 
   private async openSocket() {
     const auth = await this.ensureAuth();
+    this.socketReady = false;
     console.info("[whatsapp] Opening Baileys socket with saved server-side auth state.");
     const socket = makeWASocket({
       auth: auth.state,
@@ -87,11 +103,14 @@ export class WhatsAppManager {
       }
       if (update.connection === "open") {
         console.info("[whatsapp] WhatsApp connection opened successfully.");
+        this.socketReady = true;
         this.reconnectAttempts = 0;
-        void store.setConnection({ status: "connected", connected: true, qr: null, pairingCode: null, lastError: null });
-        if (this.onReady) void this.onReady();
+        void store.setConnection({ status: "connected", connected: true, qr: null, pairingCode: null, lastError: null })
+          .then(async () => { if (this.onReady) await this.onReady(); })
+          .catch(error => console.error("[whatsapp] Could not persist connected state or resume collection:", error instanceof Error ? error.message : error));
       }
       if (update.connection === "close") {
+        this.socketReady = false;
         this.socket = null;
         const statusCode = (update.lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode;
         console.warn("[whatsapp] WhatsApp connection closed.", statusCode || "no status code");
@@ -168,8 +187,8 @@ export class WhatsAppManager {
   }
 
   getSocket(): WASocket {
-    if (!this.socket || this.socket.ws.isClosed) throw new Error("WhatsApp is not connected.");
-    return this.socket;
+    if (!this.isSocketReady()) throw new Error("WhatsApp is not connected on the server. The live Baileys socket is not open.");
+    return this.socket!;
   }
 
   async resolveChannel(input: string): Promise<ChannelInfo> {
@@ -193,6 +212,7 @@ export class WhatsAppManager {
 
   async disconnect() {
     this.manualClose = true;
+    this.socketReady = false;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     if (this.socket) {
