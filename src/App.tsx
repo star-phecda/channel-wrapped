@@ -183,7 +183,6 @@ function App() {
 
   const onCollectionChanged = async () => {
     await refresh();
-    notify("Collection status refreshed");
   };
 
   if (authenticated === null) return <div className="auth-loading"><div className="brand-mark"><Command size={22} /></div><span>Preparing your private workspace…</span></div>;
@@ -754,8 +753,13 @@ function CollectionStudio({ connected, qrAvailable, collection, channel, onClose
   const [error, setError] = useState("");
   const run = async (action: () => Promise<unknown>, success: string) => {
     setWorking(true); setError("");
-    try { await action(); await onChanged(); notify(success); }
-    catch (e) { setError(e instanceof Error ? e.message : "Something went wrong"); }
+    try {
+      await action();
+      notify(success);
+      // Status already refreshes every 2.5 seconds while this studio is open.
+      // Do not keep the action button spinning while the dashboard refreshes.
+      void onChanged();
+    } catch (e) { setError(e instanceof Error ? e.message : "Something went wrong"); }
     finally { setWorking(false); }
   };
   const connect = () => run(() => api.connect(), "WhatsApp connection started");
