@@ -132,6 +132,8 @@ function App() {
     status: "not_started", scanned: 0, saved: 0, checkpointAt: null
   });
   const [connected, setConnected] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState("disconnected");
+  const [connectionError, setConnectionError] = useState<string | null>(null);
   const [toast, setToast] = useState("");
   const [loading, setLoading] = useState(true);
 
@@ -147,6 +149,8 @@ function App() {
       ]);
       setHealth(h);
       setConnected(w.connected);
+      setConnectionStatus(w.connection || "disconnected");
+      setConnectionError(w.lastError || null);
       setQrAvailable(w.qrAvailable);
       setSummary(a.summary || EMPTY_SUMMARY);
       setChannel(a.channel || null);
@@ -216,7 +220,7 @@ function App() {
 
         <div className="page-content">
           {collectorOpen ? (
-            <CollectionStudio connected={connected} qrAvailable={qrAvailable} collection={collection} channel={channel} onClose={() => setCollectorOpen(false)} onChanged={onCollectionChanged} notify={notify} />
+            <CollectionStudio connected={connected} connectionStatus={connectionStatus} connectionError={connectionError} qrAvailable={qrAvailable} collection={collection} channel={channel} onClose={() => setCollectorOpen(false)} onChanged={onCollectionChanged} notify={notify} />
           ) : (
             <>
               {tab === "home" && <HomeScreen channel={channel} summary={summary} health={health} collection={collection} loading={loading} onOpenCollector={() => setCollectorOpen(true)} onNavigate={setTab} />}
@@ -741,8 +745,8 @@ function WrappedScreen({ summary, channel }: { summary: AnalyticsSummary; channe
   );
 }
 
-function CollectionStudio({ connected, qrAvailable, collection, channel, onClose, onChanged, notify }: {
-  connected: boolean; qrAvailable: boolean; collection: {status: CollectionStatus; scanned: number; saved: number; checkpointAt: string | null};
+function CollectionStudio({ connected, connectionStatus, connectionError, qrAvailable, collection, channel, onClose, onChanged, notify }: {
+  connected: boolean; connectionStatus: string; connectionError: string | null; qrAvailable: boolean; collection: {status: CollectionStatus; scanned: number; saved: number; checkpointAt: string | null};
   channel: ChannelInfo | null; onClose: () => void; onChanged: () => Promise<void>; notify: (message: string) => void;
 }) {
   const [inviteUrl, setInviteUrl] = useState("");
@@ -781,8 +785,8 @@ function CollectionStudio({ connected, qrAvailable, collection, channel, onClose
     <PageHeading eyebrow="DATA COLLECTION STUDIO" title="Bring your archive home." subtitle="Connect once. Collect in small batches. Keep every checkpoint." />
     <div className="collector-grid">
       <section className="surface-card collector-main">
-        <div className="collector-step"><span>01</span><div><h3>Connect WhatsApp</h3><p>Link your account using WhatsApp's official Linked Devices flow.</p></div><span className={`status-tag ${connected ? "success" : ""}`}>{connected ? "Connected" : "Needs connection"}</span></div>
-        {!connected ? <button className="button button-dark" onClick={connect} disabled={working}><Wifi size={17} />{working ? "Starting…" : "Start connection"}<ArrowRight size={16} /></button> : <div className="connected-state"><CheckCircle2 size={20} />WhatsApp is linked to this private workspace.</div>}
+        <div className="collector-step"><span>01</span><div><h3>Connect WhatsApp</h3><p>Link your account using WhatsApp's official Linked Devices flow.</p></div><span className={`status-tag ${connected ? "success" : ""}`}>{connected ? "Connected" : connectionStatus === "connecting" ? "Connecting" : connectionStatus === "qr" ? "Ready to link" : connectionStatus === "reconnecting" ? "Reconnecting" : connectionStatus === "failed" ? "Connection failed" : connectionStatus === "logged_out" ? "Link again" : "Needs connection"}</span></div>
+        {!connected ? <button className="button button-dark" onClick={connect} disabled={working || ["connecting", "qr", "reconnecting"].includes(connectionStatus)}><Wifi size={17} />{working ? "Starting…" : connectionStatus === "connecting" ? "Connecting…" : connectionStatus === "qr" ? "Waiting for link…" : "Start connection"}<ArrowRight size={16} /></button> : <div className="connected-state"><CheckCircle2 size={20} />WhatsApp is linked to this private workspace.</div>}
                 <div className="phone-pairing">
           <div className="collector-step"><span>OR</span><div><h3>Link with phone number</h3><p>Use WhatsApp's official phone-number linking flow instead of scanning a QR code.</p></div></div>
           <div className="input-row">
@@ -804,7 +808,7 @@ function CollectionStudio({ connected, qrAvailable, collection, channel, onClose
           <button className="button button-outline" disabled={working || !["paused", "interrupted"].includes(collection.status)} onClick={resume}><RefreshCw size={16} />Resume</button>
           <button className="button button-quiet" disabled={working || ["not_started", "completed"].includes(collection.status)} onClick={stop}><X size={16} />Stop</button>
         </div>
-        {error && <div className="error-banner"><Info size={16} />{error}</div>}
+        {(error || connectionError) && <div className="error-banner"><Info size={16} />{error || connectionError}</div>}
       </section>
       <aside className="surface-card collector-aside">
         <div className="eyebrow">LIVE COLLECTION</div><h3>{statusLabel(collection.status)}</h3><div className="collector-status-icon">{collection.status === "collecting" ? <LoaderCircle className="spin" size={26} /> : <Activity size={26} />}</div>

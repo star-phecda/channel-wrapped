@@ -92,8 +92,18 @@ app.get("/api/whatsapp/status", async (_req, res) => {
   const state = await whatsapp.status();
   res.json({ connected: state.connected, connection: state.status, qrAvailable: Boolean(state.qr), lastError: state.lastError || null });
 });
-app.post("/api/whatsapp/connect", async (_req, res, next) => {
-  try { await whatsapp.connect(); res.json({ ok: true }); } catch (error) { next(error); }
+app.post("/api/whatsapp/connect", (_req, res) => {
+  // A slow auth-store read must not leave the browser waiting on this request.
+  res.status(202).json({ ok: true, started: true });
+  void whatsapp.connect().catch(async error => {
+    const message = error instanceof Error ? error.message : "WhatsApp connection could not start.";
+    console.error("[whatsapp] Connection start failed:", message);
+    try {
+      await store.setConnection({ status: "failed", connected: false, qr: null, pairingCode: null, lastError: message });
+    } catch (persistError) {
+      console.error("[whatsapp] Could not persist connection failure:", persistError instanceof Error ? persistError.message : persistError);
+    }
+  });
 });
 app.get("/api/whatsapp/qr", async (_req, res, next) => {
   try {

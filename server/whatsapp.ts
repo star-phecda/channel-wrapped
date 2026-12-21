@@ -48,7 +48,6 @@ export class WhatsAppManager {
 
   private async openSocket() {
     const auth = await this.ensureAuth();
-    await store.setConnection({ status: "connecting", connected: false, qr: null, pairingCode: null, lastError: null });
     const socket = makeWASocket({
       auth: auth.state,
       logger: pino({ level: process.env.BAILEYS_LOG_LEVEL || "silent" }),
@@ -58,6 +57,9 @@ export class WhatsAppManager {
       markOnlineOnConnect: false
     });
     this.socket = socket;
+    // Persist status without blocking socket creation or the HTTP request.
+    void store.setConnection({ status: "connecting", connected: false, qr: null, pairingCode: null, lastError: null })
+      .catch(error => console.error("[whatsapp] Could not persist connecting state:", error instanceof Error ? error.message : error));
     socket.ev.on("creds.update", () => { void auth.saveCreds(); });
     socket.ev.on("connection.update", update => {
       if (update.qr) {
