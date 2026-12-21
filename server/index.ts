@@ -284,14 +284,17 @@ app.use((error: unknown, _req: express.Request, res: express.Response, _next: ex
   res.status(500).json({ error: message });
 });
 
-const server = app.listen(port, "0.0.0.0", async () => {
+const server = app.listen(port, "0.0.0.0", () => {
   console.log(`Channel Wrapped API listening on :${port} (persistence: ${persistenceMode})`);
-  try {
-    await collector.recoverAfterRestart();
-    await whatsapp.restoreSavedSession();
-  } catch (error) {
-    console.error("[startup]", error instanceof Error ? error.message : error);
-  }
+
+  // Startup recovery tasks are independent. A Firestore quota error while
+  // checkpointing collection must not prevent WhatsApp auth restoration.
+  void collector.recoverAfterRestart().catch(error => {
+    console.error("[startup] Collector recovery deferred:", error instanceof Error ? error.message : error);
+  });
+  void whatsapp.restoreSavedSession().catch(error => {
+    console.error("[startup] WhatsApp session restore deferred:", error instanceof Error ? error.message : error);
+  });
 });
 
 const shutdown = () => {
