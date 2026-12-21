@@ -82,15 +82,15 @@ export function calculateAnalytics(messages: StoredMessage[], periodStart: numbe
   }
 
   const monthlyPosts = [...monthCounts.entries()].map(([key, value]) => ({
-    month: `${MONTHS[Number(key.slice(5)) - 1]}`,
+    month: `${MONTHS[Number(key.slice(5)) - 1]} '${key.slice(2, 4)}`,
     posts: value.posts,
     reactions: value.posts > 0 && value.known === value.posts ? value.reactions : null
   }));
   const nonEmptyMonths = [...monthCounts.entries()].filter(([, value]) => value.posts > 0);
   const mostActiveMonth = nonEmptyMonths.length
-    ? MONTHS[Number(nonEmptyMonths.sort((a, b) => b[1].posts - a[1].posts)[0][0].slice(5)) - 1] : null;
-  const leastActiveMonth = nonEmptyMonths.length
-    ? MONTHS[Number(nonEmptyMonths.sort((a, b) => a[1].posts - b[1].posts)[0][0].slice(5)) - 1] : null;
+    ? `${MONTHS[Number(nonEmptyMonths.sort((a, b) => b[1].posts - a[1].posts)[0][0].slice(5)) - 1]} '${nonEmptyMonths[0][0].slice(2, 4)}` : null;
+  const leastKey = nonEmptyMonths.length ? nonEmptyMonths.sort((a, b) => a[1].posts - b[1].posts)[0][0] : null;
+  const leastActiveMonth = leastKey ? `${MONTHS[Number(leastKey.slice(5)) - 1]} '${leastKey.slice(2, 4)}` : null;
 
   const days = [...dayPosts.keys()].sort();
   let longestStreakDays: number | null = days.length ? 1 : null;
@@ -105,6 +105,14 @@ export function calculateAnalytics(messages: StoredMessage[], periodStart: numbe
 
   const ordered = posts.filter(post => post.timestamp !== null).sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
   const intervals = ordered.slice(1).map((post, index) => ((post.timestamp || 0) - (ordered[index].timestamp || 0)) / 3600);
+  const longestGapBetweenPosts = ordered.length > 1
+    ? ordered.slice(1).reduce<{ hours: number; from: number; to: number } | null>((best, post, index) => {
+        const from = ordered[index].timestamp || 0;
+        const to = post.timestamp || 0;
+        const hours = (to - from) / 3600;
+        return !best || hours > best.hours ? { hours: Number(hours.toFixed(2)), from, to } : best;
+      }, null)
+    : null;
   const weekdayWinner = [...weekdayCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
   const hourWinner = [...hourCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
   const highestEngagement = [...dayReactions.entries()]
@@ -138,6 +146,7 @@ export function calculateAnalytics(messages: StoredMessage[], periodStart: numbe
     mostActiveMonth,
     leastActiveMonth,
     averagePostsPerWeek: posts.length ? Number((posts.length / ((periodEnd - periodStart) / 604800)).toFixed(2)) : null,
+    longestGapBetweenPosts,
     averageHoursBetweenPosts: intervals.length ? Number((intervals.reduce((sum, value) => sum + value, 0) / intervals.length).toFixed(2)) : null,
     longestPostingStreakDays: longestStreakDays,
     mostActiveWeekday: weekdayWinner,
@@ -151,3 +160,4 @@ export function calculateAnalytics(messages: StoredMessage[], periodStart: numbe
     lastCollectedAt: posts.reduce<string | null>((latest, post) => !latest || post.collectedAt > latest ? post.collectedAt : latest, null)
   };
 }
+

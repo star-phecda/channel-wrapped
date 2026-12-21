@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { cert, getApps, initializeApp } from "firebase-admin/app";
 import { FieldValue, getFirestore, type Firestore } from "firebase-admin/firestore";
-import type { ChannelInfo, CollectionState, ConnectionState, ReactionEventRecord, StoredMessage, ViewEventRecord } from "./types";
+import type { ChannelInfo, CollectionState, ConnectionState, CustomStatRule, ReactionEventRecord, StoredMessage, ViewEventRecord } from "./types";
 
 const dataDir = path.resolve(process.env.DATA_DIR || "./data");
 const localPath = path.join(dataDir, "channel-wrapped.store.json");
@@ -53,6 +53,7 @@ interface LocalData {
   connection: ConnectionState;
   reactionEvents: ReactionEventRecord[];
   viewEvents: ViewEventRecord[];
+  customStats: CustomStatRule[];
 }
 const initialLocal: LocalData = {
   channel: null,
@@ -60,7 +61,8 @@ const initialLocal: LocalData = {
   collection: initialCollection,
   connection: { status: "disconnected", connected: false, updatedAt: new Date().toISOString(), qr: null, pairingCode: null },
   reactionEvents: [],
-  viewEvents: []
+  viewEvents: [],
+  customStats: []
 };
 
 class LocalStore {
@@ -71,7 +73,7 @@ class LocalStore {
     if (this.state) return this.state;
     await mkdir(dataDir, { recursive: true });
     try {
-      this.state = JSON.parse(await readFile(localPath, "utf8")) as LocalData;
+      this.state = { ...structuredClone(initialLocal), ...JSON.parse(await readFile(localPath, "utf8")) } as LocalData;
     } catch {
       this.state = structuredClone(initialLocal);
     }
@@ -128,6 +130,18 @@ class LocalStore {
       if (!state.viewEvents.some(item => item.id === event.id)) state.viewEvents.push(event);
     });
   }
+  async getCustomStats(): Promise<CustomStatRule[]> { return (await this.load()).customStats || []; }
+  async saveCustomStat(rule: CustomStatRule) {
+    return this.mutate(state => {
+      state.customStats ||= [];
+      const index = state.customStats.findIndex(item => item.id === rule.id);
+      if (index >= 0) state.customStats[index] = rule;
+      else state.customStats.push(rule);
+    });
+  }
+  async deleteCustomStat(id: string) {
+    return this.mutate(state => { state.customStats = (state.customStats || []).filter(item => item.id !== id); });
+  }
   async getBackupData() {
     const state = await this.load();
     return {
@@ -138,10 +152,11 @@ class LocalStore {
       messages: state.messages,
       collection: state.collection,
       reactionEvents: state.reactionEvents,
-      viewEvents: state.viewEvents
+      viewEvents: state.viewEvents,
+      customStats: state.customStats || []
     };
   }
-  async importBackup(data: { channel?: ChannelInfo | null; messages?: StoredMessage[]; collection?: CollectionState; reactionEvents?: ReactionEventRecord[]; viewEvents?: ViewEventRecord[] }) {
+  async importBackup(data: { channel?: ChannelInfo | null; messages?: StoredMessage[]; collection?: CollectionState; reactionEvents?: ReactionEventRecord[]; viewEvents?: ViewEventRecord[]; customStats?: CustomStatRule[] }) {
     return this.mutate(state => {
       if (data.channel) state.channel = data.channel;
       const ids = new Set(state.messages.map(item => item.id));
@@ -151,6 +166,11 @@ class LocalStore {
       if (data.collection) state.collection = { ...state.collection, ...data.collection };
       for (const event of data.reactionEvents || []) if (!state.reactionEvents.some(item => item.id === event.id)) state.reactionEvents.push(event);
       for (const event of data.viewEvents || []) if (!state.viewEvents.some(item => item.id === event.id)) state.viewEvents.push(event);
+      state.customStats ||= [];
+      for (const rule of data.customStats || []) {
+        const index = state.customStats.findIndex(item => item.id === rule.id);
+        if (index >= 0) state.customStats[index] = rule; else state.customStats.push(rule);
+      }
     });
   }
 }
@@ -218,16 +238,27 @@ class FirestoreStore {
   async saveViewEvent(event: ViewEventRecord) {
     await this.db.collection("viewEvents").doc(hash(event.id)).set(clean(event) as Record<string, unknown>, { merge: true });
   }
-  async getBackupData() {
-    const [channel, messages, collection, reactions, views] = await Promise.all([this.getChannel(), this.getMessages(), this.getCollection(), this.db.collection("reactionEvents").get(), this.db.collection("viewEvents").get()]);
-    return { format: "channel-wrapped-backup", version: 1, exportedAt: new Date().toISOString(), channel, messages, collection, reactionEvents: reactions.docs.map(doc => doc.data()), viewEvents: views.docs.map(doc => doc.data()) };
+  async getCustomStats(): Promise<CustomStatRule[]> {
+    const snapshot = await this.db.collection("customStats").get();
+    return snapshot.docs.map(doc => doc.data() as CustomStatRule);
   }
-  async importBackup(data: { channel?: ChannelInfo | null; messages?: StoredMessage[]; collection?: CollectionState; reactionEvents?: ReactionEventRecord[]; viewEvents?: ViewEventRecord[] }) {
+  async saveCustomStat(rule: CustomStatRule) {
+    await this.db.collection("customStats").doc(hash(rule.id)).set(clean(rule) as Record<string, unknown>, { merge: true });
+  }
+  async deleteCustomStat(id: string) {
+    await this.db.collection("customStats").doc(hash(id)).delete();
+  }
+  async getBackupData() {
+    const [channel, messages, collection, reactions, views, customStats] = await Promise.all([this.getChannel(), this.getMessages(), this.getCollection(), this.db.collection("reactionEvents").get(), this.db.collection("viewEvents").get(), this.getCustomStats()]);
+    return { format: "channel-wrapped-backup", version: 1, exportedAt: new Date().toISOString(), channel, messages, collection, reactionEvents: reactions.docs.map(doc => doc.data()), viewEvents: views.docs.map(doc => doc.data()), customStats };
+  }
+  async importBackup(data: { channel?: ChannelInfo | null; messages?: StoredMessage[]; collection?: CollectionState; reactionEvents?: ReactionEventRecord[]; viewEvents?: ViewEventRecord[]; customStats?: CustomStatRule[] }) {
     if (data.channel) await this.saveChannel(data.channel);
     if (data.messages?.length) await this.upsertMessages(data.messages);
     if (data.collection) await this.setCollection(data.collection);
     for (const event of data.reactionEvents || []) await this.saveReactionEvent(event);
     for (const event of data.viewEvents || []) await this.saveViewEvent(event);
+    for (const rule of data.customStats || []) await this.saveCustomStat(rule);
   }
 }
 
@@ -244,6 +275,10 @@ export const store = {
   setConnection: (patch: Partial<ConnectionState>) => active.setConnection(patch),
   saveReactionEvent: (event: ReactionEventRecord) => active.saveReactionEvent(event),
   saveViewEvent: (event: ViewEventRecord) => active.saveViewEvent(event),
+  getCustomStats: () => active.getCustomStats(),
+  saveCustomStat: (rule: CustomStatRule) => active.saveCustomStat(rule),
+  deleteCustomStat: (id: string) => active.deleteCustomStat(id),
   getBackupData: () => active.getBackupData(),
-  importBackup: (data: { channel?: ChannelInfo | null; messages?: StoredMessage[]; collection?: CollectionState; reactionEvents?: ReactionEventRecord[]; viewEvents?: ViewEventRecord[] }) => active.importBackup(data)
+  importBackup: (data: { channel?: ChannelInfo | null; messages?: StoredMessage[]; collection?: CollectionState; reactionEvents?: ReactionEventRecord[]; viewEvents?: ViewEventRecord[]; customStats?: CustomStatRule[] }) => active.importBackup(data)
 };
+

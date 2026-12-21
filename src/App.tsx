@@ -6,14 +6,14 @@ import {
   Command, Download, ExternalLink, FileJson, Flame, Heart, Home, Info, Instagram,
   LayoutDashboard, LoaderCircle, LockKeyhole, Moon, MoreHorizontal, Music2,
   Pause, Play, Plus, Radio, RefreshCw, RotateCcw, Settings2, ShieldCheck,
-  Sparkles, Sun, SunMoon, TrendingUp, Upload, Wifi, X, Zap
+  Share2, Sparkles, Sun, SunMoon, TrendingUp, Upload, Wifi, X, Zap
 } from "lucide-react";
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart,
   ResponsiveContainer, Tooltip, XAxis, YAxis
 } from "recharts";
 import { api } from "./api";
-import type { AnalyticsSummary, ChannelInfo, CollectionStatus, HealthState, MainTab, ThemeMode } from "./types";
+import type { AnalyticsSummary, ChannelInfo, CollectionStatus, CustomStatEntry, CustomStatRule, HealthState, MainTab, ThemeMode } from "./types";
 
 const NAV: Array<{ id: MainTab; label: string; icon: typeof Home }> = [
   { id: "home", label: "Home", icon: Home },
@@ -24,12 +24,89 @@ const NAV: Array<{ id: MainTab; label: string; icon: typeof Home }> = [
 
 const EMPTY_SUMMARY: AnalyticsSummary = {
   totalPosts: null, totalReactions: null, averageReactions: null,
-  medianReactions: null, topEmoji: null, lastCollectedAt: null, monthlyPosts: []
+  medianReactions: null, topEmoji: null, lastCollectedAt: null, monthlyPosts: [],
+  reactionCoverage: { knownPosts: 0, unknownPosts: 0 }, averageHoursBetweenPosts: null,
+  reactionDistribution: [], topPosts: [], quietestPost: null, longestPostingStreakDays: null,
+  longestGapBetweenPosts: null, mostActiveWeekday: null, mostActiveHour: null, mostActiveMonth: null
 };
 
 function formatNumber(value: number | null | undefined) {
   return value == null ? "—" : new Intl.NumberFormat().format(value);
 }
+function formatTimestamp(value?: number | null) {
+  if (value == null) return "Date unavailable";
+  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(value * 1000));
+}
+
+function xmlEscape(value: string) {
+  return value.replace(/[&<>"']/g, character => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[character] || character);
+}
+
+function wrappedCardSvg(input: { channel: string; kicker: string; metric: string; label: string; copy: string; number: string }) {
+  const split = (value: string, limit: number) => {
+    const words = value.replace(/\s+/g, " ").trim().split(" ");
+    const lines: string[] = [];
+    let line = "";
+    for (const word of words) {
+      const candidate = line ? line + " " + word : word;
+      if (candidate.length > limit && line) { lines.push(line); line = word; }
+      else line = candidate;
+    }
+    if (line) lines.push(line);
+    return lines.slice(0, 5);
+  };
+  const copy = split(input.copy, 44).map((line, index) => `<tspan x="92" dy="${index ? 42 : 0}">${xmlEscape(line)}</tspan>`).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350" viewBox="0 0 1080 1350">
+    <defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#211c29"/><stop offset=".58" stop-color="#49384f"/><stop offset="1" stop-color="#72536b"/></linearGradient><radialGradient id="glow"><stop stop-color="#d5b48c" stop-opacity=".42"/><stop offset="1" stop-color="#d5b48c" stop-opacity="0"/></radialGradient></defs>
+    <rect width="1080" height="1350" fill="url(#bg)"/><circle cx="900" cy="200" r="400" fill="url(#glow)"/><circle cx="920" cy="280" r="250" fill="none" stroke="#e0c9a7" stroke-opacity=".25" stroke-width="2"/><circle cx="920" cy="280" r="185" fill="none" stroke="#e0c9a7" stroke-opacity=".16" stroke-dasharray="8 14" stroke-width="2"/>
+    <text x="92" y="105" fill="#dbc6a6" font-family="Arial,sans-serif" font-size="25" font-weight="700" letter-spacing="6">CHANNEL WRAPPED</text>
+    <text x="92" y="158" fill="#f2eade" fill-opacity=".65" font-family="Arial,sans-serif" font-size="21" letter-spacing="4">${xmlEscape(input.channel.toUpperCase().slice(0, 42))}</text>
+    <text x="92" y="330" fill="#d9bc98" font-family="Arial,sans-serif" font-size="25" font-weight="700" letter-spacing="5">${xmlEscape(input.number)} / THE LAST LIGHT</text>
+    <text x="92" y="415" fill="#f5eee4" font-family="Georgia,serif" font-size="54" font-style="italic">${xmlEscape(input.kicker.slice(0, 36))}</text>
+    <text x="92" y="740" fill="#f5eee4" font-family="Arial,sans-serif" font-size="160" font-weight="700" letter-spacing="-7">${xmlEscape(input.metric.slice(0, 15))}</text>
+    <text x="96" y="805" fill="#d8bd9c" font-family="Arial,sans-serif" font-size="27" font-weight="700" letter-spacing="4">${xmlEscape(input.label.slice(0, 48).toUpperCase())}</text>
+    <text x="92" y="925" fill="#f5eee4" fill-opacity=".78" font-family="Arial,sans-serif" font-size="34">${copy}</text>
+    <path d="M92 1160 H988" stroke="#d7bf9d" stroke-opacity=".45"/>
+    <text x="92" y="1220" fill="#e8d8c4" font-family="Arial,sans-serif" font-size="22" letter-spacing="3">DECEMBER 21, 2025 — DECEMBER 21, 2026</text>
+    <text x="92" y="1280" fill="#e8d8c4" fill-opacity=".65" font-family="Arial,sans-serif" font-size="19" letter-spacing="4">THE FIRST ANNIVERSARY</text>
+  </svg>`;
+}
+
+async function createWrappedCardPng(input: { channel: string; kicker: string; metric: string; label: string; copy: string; number: string }): Promise<File> {
+  const svgBlob = new Blob([wrappedCardSvg(input)], { type: "image/svg+xml;charset=utf-8" });
+  const objectUrl = URL.createObjectURL(svgBlob);
+  try {
+    const image = new Image();
+    image.decoding = "async";
+    image.src = objectUrl;
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error("Could not render this Wrapped card."));
+    });
+    const canvas = document.createElement("canvas");
+    canvas.width = 1080;
+    canvas.height = 1350;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Image export is not available in this browser.");
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error("Could not create the image file.")), "image/png"));
+    return new File([blob], `channel-wrapped-${input.number}.png`, { type: "image/png" });
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+function saveBrowserFile(file: Blob, name: string) {
+  const url = URL.createObjectURL(file);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function formatDate(value?: string | null) {
   if (!value) return "Not collected yet";
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
@@ -234,39 +311,203 @@ function HomeScreen({ channel, summary, health, collection, loading, onOpenColle
 
 function AnalyticsScreen({ summary, channel }: { summary: AnalyticsSummary; channel: ChannelInfo | null }) {
   const monthly = summary.monthlyPosts || [];
+  const reactionMonths = monthly.filter(item => item.reactions !== null);
+  const emojiData = (summary.reactionDistribution || []).slice(0, 7).map(item => ({ name: item.code, value: item.count }));
   const hasPosts = typeof summary.totalPosts === "number";
-  const emojiData = summary.topEmoji ? [{ name: summary.topEmoji, value: 1 }] : [];
+  const hasReactionData = summary.reactionDistribution.length > 0;
+
   return <div className="screen-stack">
-    <PageHeading eyebrow="CHANNEL ANALYTICS" title="Patterns, not guesswork." subtitle={channel ? `Insights for ${channel.name}` : "Connect a channel and collect its history to unlock your analytics."} />
+    <PageHeading eyebrow="CHANNEL ANALYTICS" title="Patterns, not guesswork." subtitle={channel ? "Insights for " + channel.name : "Connect a channel and collect its history to unlock your analytics."} />
     <section className="analytics-summary-grid">
-      <StatCard label="Total posts" value={formatNumber(summary.totalPosts)} note="Unique message IDs" icon={Radio} tone="plum" />
-      <StatCard label="Total reactions" value={formatNumber(summary.totalReactions)} note="Only verified aggregate counts" icon={Heart} tone="rose" />
-      <StatCard label="Median reactions" value={formatNumber(summary.medianReactions)} note="Across posts with known totals" icon={Activity} tone="olive" />
+      <StatCard label="Total posts" value={formatNumber(summary.totalPosts)} note="Unique messages in the selected period" icon={Radio} tone="plum" />
+      <StatCard label="Total reactions" value={formatNumber(summary.totalReactions)} note={summary.totalReactions == null ? (summary.reactionCoverage?.unknownPosts ?? 0) + " posts lack reaction totals" : "Complete aggregate coverage"} icon={Heart} tone="rose" />
+      <StatCard label="Average reactions" value={formatNumber(summary.averageReactions)} note="Across posts with known totals" icon={TrendingUp} tone="olive" />
+      <StatCard label="Longest streak" value={summary.longestPostingStreakDays == null ? "—" : summary.longestPostingStreakDays + " days"} note="Consecutive days with a post" icon={Flame} tone="peach" />
     </section>
+
     <section className="chart-grid">
       <article className="surface-card chart-card chart-wide">
         <div className="card-heading"><div><div className="eyebrow">PUBLISHING RHYTHM</div><h3>Posts through the year</h3></div><span className="chart-legend"><i />Posts</span></div>
-        {monthly.length ? <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%"><BarChart data={monthly} margin={{ top: 10, right: 8, left: -22, bottom: 0 }}><CartesianGrid vertical={false} stroke="var(--outline-soft)" strokeDasharray="4 5" /><XAxis dataKey="month" tickLine={false} axisLine={false} tick={{ fill: "var(--text-muted)", fontSize: 11 }} /><YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fill: "var(--text-muted)", fontSize: 11 }} /><Tooltip cursor={{ fill: "var(--surface-container)" }} contentStyle={{ borderRadius: 16, border: "1px solid var(--outline-soft)", background: "var(--surface)" }} /><Bar dataKey="posts" fill="var(--plum)" radius={[8, 8, 3, 3]} maxBarSize={34} /></BarChart></ResponsiveContainer></div> : <EmptyChart title="Your posting rhythm will appear here" description="Monthly activity is calculated after the collector saves actual post timestamps." /> }
+        {monthly.length ? <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%"><BarChart data={monthly} margin={{ top: 10, right: 8, left: -22, bottom: 0 }}><CartesianGrid vertical={false} stroke="var(--outline-soft)" strokeDasharray="4 5" /><XAxis dataKey="month" tickLine={false} axisLine={false} tick={{ fill: "var(--text-muted)", fontSize: 10 }} /><YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fill: "var(--text-muted)", fontSize: 11 }} /><Tooltip cursor={{ fill: "var(--surface-container)" }} contentStyle={{ borderRadius: 16, border: "1px solid var(--outline-soft)", background: "var(--surface)" }} /><Bar dataKey="posts" name="Posts" fill="var(--plum)" radius={[8, 8, 3, 3]} maxBarSize={34} /></BarChart></ResponsiveContainer></div> : <EmptyChart title="Your posting rhythm will appear here" description="Monthly activity is calculated after the collector saves actual post timestamps." />}
       </article>
+
       <article className="surface-card chart-card">
         <div className="card-heading"><div><div className="eyebrow">REACTION MIX</div><h3>Emoji universe</h3></div><span className="mini-icon"><Sparkles size={17} /></span></div>
-        <EmptyChart title={emojiData.length ? "More data needed" : "No reaction totals yet"} description="Emoji shares will appear when per-post aggregate reaction counts are available." icon={Heart} />
+        {hasReactionData ? <>
+          <div className="chart-wrap pie-chart-wrap"><ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={emojiData} dataKey="value" nameKey="name" innerRadius={48} outerRadius={78} paddingAngle={3} stroke="none">{emojiData.map((item, index) => <Cell key={item.name} fill={["var(--plum)", "var(--rose)", "var(--gold)", "var(--olive)", "var(--peach)", "var(--violet)", "var(--blue)"][index % 7]} />)}</Pie><Tooltip contentStyle={{ borderRadius: 14, border: "1px solid var(--outline-soft)", background: "var(--surface)" }} /></PieChart></ResponsiveContainer></div>
+          <div className="emoji-breakdown">{summary.reactionDistribution.slice(0, 5).map(item => <div key={item.code}><span>{item.code}</span><strong>{formatNumber(item.count)}</strong><small>{item.percentage.toFixed(1)}%</small></div>)}</div>
+        </> : <EmptyChart title="No reaction totals yet" description="The mix appears when per-post aggregate reaction counts are available." icon={Heart} />}
       </article>
+
       <article className="surface-card chart-card">
         <div className="card-heading"><div><div className="eyebrow">ENGAGEMENT</div><h3>Monthly reactions</h3></div><span className="mini-icon"><TrendingUp size={17} /></span></div>
-        <EmptyChart title="Waiting for collected history" description="This chart will not treat missing reaction data as zero." />
+        {reactionMonths.length ? <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%"><AreaChart data={reactionMonths} margin={{ top: 12, right: 8, left: -22, bottom: 0 }}><CartesianGrid vertical={false} stroke="var(--outline-soft)" strokeDasharray="4 5" /><XAxis dataKey="month" tickLine={false} axisLine={false} tick={{ fill: "var(--text-muted)", fontSize: 10 }} /><YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fill: "var(--text-muted)", fontSize: 10 }} /><Tooltip contentStyle={{ borderRadius: 14, border: "1px solid var(--outline-soft)", background: "var(--surface)" }} /><Area type="monotone" dataKey="reactions" name="Reactions" stroke="var(--rose)" strokeWidth={2.5} fill="var(--rose-soft)" /></AreaChart></ResponsiveContainer></div> : <EmptyChart title="Waiting for complete monthly totals" description="Months with missing reaction coverage are not drawn as zero." />}
       </article>
+
+      <article className="surface-card chart-card">
+        <div className="card-heading"><div><div className="eyebrow">CHANNEL HABITS</div><h3>Your rhythm</h3></div><span className="mini-icon"><CalendarDays size={17} /></span></div>
+        <div className="rhythm-list">
+          <div><span>Most active month</span><strong>{summary.mostActiveMonth || "—"}</strong></div>
+          <div><span>Most active weekday</span><strong>{summary.mostActiveWeekday || "—"}</strong></div>
+          <div><span>Most active hour</span><strong>{summary.mostActiveHour == null ? "—" : String(summary.mostActiveHour).padStart(2, "0") + ":00"}</strong></div>
+          <div><span>Average time between posts</span><strong>{summary.averageHoursBetweenPosts == null ? "—" : summary.averageHoursBetweenPosts.toLocaleString() + " h"}</strong></div>
+          <div><span>Longest quiet period</span><strong>{summary.longestGapBetweenPosts == null ? "—" : (summary.longestGapBetweenPosts.hours / 24).toFixed(1) + " days"}</strong></div>
+        </div>
+        {summary.longestGapBetweenPosts && <p className="muted-caption">From {formatTimestamp(summary.longestGapBetweenPosts.from)} to {formatTimestamp(summary.longestGapBetweenPosts.to)}.</p>}
+      </article>
+
       <article className="surface-card chart-card chart-wide">
         <div className="card-heading"><div><div className="eyebrow">TOP PERFORMERS</div><h3>Posts people reacted to</h3></div><span className="mini-icon"><Flame size={17} /></span></div>
-        <EmptyChart title="Your leaderboard is waiting" description="Top posts will be ranked by verified aggregate reactions, with source IDs retained." />
+        {summary.topPosts.length ? <div className="post-leaderboard">{summary.topPosts.map((post, index) => <div className="post-rank-row" key={post.id}><span className="post-rank">0{index + 1}</span><div className="post-rank-copy"><strong>{post.text?.trim() || "Media post"}</strong><small>{formatTimestamp(post.timestamp)} · {post.id.slice(-10)}</small></div><b>{formatNumber(post.reactions)} <small>reactions</small></b></div>)}</div> : <EmptyChart title="Your leaderboard is waiting" description="Posts are ranked only when their aggregate reaction counts are known." />}
+      </article>
+
+      <article className="surface-card chart-card chart-wide">
+        <div className="card-heading"><div><div className="eyebrow">THE QUIET FRAME</div><h3>Least-reacted post</h3></div><span className="mini-icon"><Heart size={17} /></span></div>
+        {summary.quietestPost ? <div className="quiet-post"><div className="quiet-post-count">{formatNumber(summary.quietestPost.reactions)}<small>reactions</small></div><div><strong>{summary.quietestPost.text?.trim() || "Media post"}</strong><p>{formatTimestamp(summary.quietestPost.timestamp)}</p></div></div> : <EmptyChart title="No comparable post yet" description="This appears when at least one post has a known aggregate reaction count." />}
       </article>
     </section>
+
+    <CustomStatisticsPanel />
+
     {!hasPosts && <div className="inline-notice"><Info size={17} /><span>Nothing has been collected yet. These are empty analytics states, not zero-valued results.</span></div>}
+    {summary.totalReactions == null && hasPosts && <div className="inline-notice"><Info size={17} /><span>Reaction coverage: {summary.reactionCoverage?.knownPosts ?? 0} posts known, {summary.reactionCoverage?.unknownPosts ?? 0} posts unavailable. The complete total remains unknown until coverage is complete.</span></div>}
   </div>;
 }
 
+const EMPTY_STAT_DRAFT = {
+  title: "", person: "", phrase: "", caseSensitive: false, wholeWord: true,
+  dateStart: "", dateEnd: "", description: ""
+};
+
+function CustomStatisticsPanel() {
+  const [entries, setEntries] = useState<CustomStatEntry[]>([]);
+  const [draft, setDraft] = useState({ ...EMPTY_STAT_DRAFT });
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const reload = useCallback(async () => {
+    try {
+      const result = await api.customStats();
+      setEntries(result.entries);
+      setError("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not load custom statistics.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { void reload(); }, [reload]);
+
+  const updateDraft = (key: keyof typeof EMPTY_STAT_DRAFT, value: string | boolean) => {
+    setDraft(current => ({ ...current, [key]: value }));
+  };
+
+  const save = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    try {
+      await api.saveCustomStat({
+        ...(editingId ? { id: editingId } : {}),
+        title: draft.title.trim(),
+        person: draft.person.trim() || null,
+        phrase: draft.phrase.trim(),
+        caseSensitive: draft.caseSensitive,
+        wholeWord: draft.wholeWord,
+        dateStart: draft.dateStart || null,
+        dateEnd: draft.dateEnd || null,
+        description: draft.description.trim()
+      });
+      setDraft({ ...EMPTY_STAT_DRAFT });
+      setEditingId(null);
+      setNotice("Statistic saved and recalculated from the archive.");
+      await reload();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save this statistic.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const edit = (rule: CustomStatRule) => {
+    setEditingId(rule.id);
+    setDraft({
+      title: rule.title, person: rule.person || "", phrase: rule.phrase,
+      caseSensitive: rule.caseSensitive, wholeWord: rule.wholeWord,
+      dateStart: rule.dateStart || "", dateEnd: rule.dateEnd || "", description: rule.description || ""
+    });
+  };
+
+  const exclude = async (entry: CustomStatEntry, messageId: string) => {
+    try {
+      await api.excludeCustomStatMessage(entry.rule.id, messageId);
+      setNotice("False match excluded. Statistic recalculated.");
+      await reload();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not exclude this match.");
+    }
+  };
+
+  const remove = async (id: string) => {
+    try {
+      await api.deleteCustomStat(id);
+      if (editingId === id) { setEditingId(null); setDraft({ ...EMPTY_STAT_DRAFT }); }
+      await reload();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not delete this statistic.");
+    }
+  };
+
+  return <section className="custom-stats-section">
+    <div className="section-row"><div><div className="eyebrow">PEOPLE & INSIDE JOKES</div><h2 className="section-title">Your own little investigations</h2></div><span className="custom-stat-count">{entries.length} RULES</span></div>
+    <div className="custom-stats-grid">
+      <form className="surface-card custom-stat-form" onSubmit={save}>
+        <div className="eyebrow">{editingId ? "EDIT YOUR RULE" : "CREATE A CUSTOM STAT"}</div>
+        <h3>{editingId ? "Refine the evidence." : "Track a running joke."}</h3>
+        <label>Statistic title<input value={draft.title} maxLength={80} onChange={event => updateDraft("title", event.target.value)} placeholder="Roy's favourite word" required /></label>
+        <label>Person / author (optional)<input value={draft.person} maxLength={80} onChange={event => updateDraft("person", event.target.value)} placeholder="Roy" /></label>
+        <label>Matching word or phrase<input value={draft.phrase} maxLength={160} onChange={event => updateDraft("phrase", event.target.value)} placeholder="gay" required /></label>
+        <div className="rule-options">
+          <label className="check-option"><input type="checkbox" checked={draft.wholeWord} onChange={event => updateDraft("wholeWord", event.target.checked)} />Whole-word match</label>
+          <label className="check-option"><input type="checkbox" checked={draft.caseSensitive} onChange={event => updateDraft("caseSensitive", event.target.checked)} />Case-sensitive</label>
+        </div>
+        <div className="date-range-inputs"><label>From<input type="date" value={draft.dateStart} onChange={event => updateDraft("dateStart", event.target.value)} /></label><label>To<input type="date" value={draft.dateEnd} onChange={event => updateDraft("dateEnd", event.target.value)} /></label></div>
+        <label>Notes (optional)<textarea rows={2} maxLength={240} value={draft.description} onChange={event => updateDraft("description", event.target.value)} placeholder="What makes this statistic interesting?" /></label>
+        <div className="custom-stat-actions"><button className="button button-dark" type="submit" disabled={saving || !draft.title.trim() || !draft.phrase.trim()}>{saving ? "Saving…" : editingId ? "Update statistic" : "Create statistic"}<ArrowRight size={16} /></button>{editingId && <button className="button button-quiet" type="button" onClick={() => { setEditingId(null); setDraft({ ...EMPTY_STAT_DRAFT }); }}>Cancel</button>}</div>
+        {error && <p className="form-error">{error}</p>}
+        {notice && <p className="form-success">{notice}</p>}
+      </form>
+
+      <div className="custom-stat-results">
+        <div className="custom-stat-info"><ShieldCheck size={17} /><span>Counts are calculated from saved message text. Author-specific rules only count verified author metadata. Possible matches are shown separately.</span></div>
+        {loading ? <div className="surface-card custom-stat-empty">Loading your rules…</div> : entries.length ? entries.map(entry => <article className="surface-card custom-stat-result" key={entry.rule.id}>
+          <div className="custom-result-head"><div><div className="eyebrow">{entry.rule.person ? "AUTHOR FILTER · " + entry.rule.person.toUpperCase() : "PHRASE MATCH"}</div><h3>{entry.rule.title}</h3><p>Matches “{entry.rule.phrase}” · {entry.rule.wholeWord ? "whole word" : "contains"} · {entry.rule.caseSensitive ? "case-sensitive" : "case-insensitive"}</p></div><div className="custom-result-menu"><button type="button" onClick={() => edit(entry.rule)}>Edit</button><button type="button" onClick={() => void remove(entry.rule.id)} aria-label="Delete statistic">Delete</button></div></div>
+          <div className="custom-result-count"><strong>{entry.result.count == null ? (entry.result.status === "awaiting-attribution" ? "—" : "Partial") : formatNumber(entry.result.count)}</strong><span>{entry.result.count == null ? (entry.result.status === "awaiting-attribution" ? "AUTHOR DATA NEEDED" : "COUNT INCOMPLETE") : entry.rule.person ? "VERIFIED MATCHES" : "OCCURRENCES"}</span></div>
+          {entry.rule.person && entry.result.count == null && <p className="attribution-warning">{entry.result.confirmedCount ? entry.result.confirmedCount + " verified occurrences. " : "No verified author attribution is available yet. "}{entry.result.possibleCount ? entry.result.possibleCount + " possible occurrences need author confirmation." : "The archive may not expose individual channel-admin identities."}</p>}
+          {entry.rule.description && <p className="custom-result-description">{entry.rule.description}</p>}
+          <div className="evidence-list">{entry.result.evidence.length ? entry.result.evidence.slice(0, 5).map(item => <div className="evidence-item" key={item.messageId}><div className="evidence-meta"><span>{formatTimestamp(item.timestamp)}</span><span className={item.authorVerified ? "evidence-verified" : "evidence-unverified"}>{item.authorVerified ? "Verified · " + item.authorName : "Author unverified"}</span></div><p>{item.text}</p><div className="evidence-foot"><small>{item.occurrences} {item.occurrences === 1 ? "match" : "matches"}</small><button type="button" onClick={() => void exclude(entry, item.messageId)}>Exclude false match</button></div></div>) : <p className="no-evidence">No matching messages in the selected archive and date range.</p>}</div>
+        </article>) : <div className="surface-card custom-stat-empty"><Sparkles size={24} /><strong>No custom statistics yet</strong><p>Create a rule to count a phrase, track an inside joke, or investigate a recurring topic.</p></div>}
+      </div>
+    </div>
+  </section>;
+}
+
+
 function WrappedScreen({ summary, channel }: { summary: AnalyticsSummary; channel: ChannelInfo | null }) {
+  const [customEntries, setCustomEntries] = useState<CustomStatEntry[]>([]);
+  useEffect(() => {
+    let active = true;
+    api.customStats().then(result => { if (active) setCustomEntries(result.entries); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
   const monthly = summary.monthlyPosts || [];
+  const topPost = summary.topPosts[0] || null;
+  const quietestPost = summary.quietestPost;
+  const featuredCustomStat = customEntries.find(entry => entry.result.status === "ready" && entry.result.count !== null) || null;
   const peakMonth = monthly.length
     ? monthly.reduce((best, item) => item.posts > best.posts ? item : best, monthly[0])
     : null;
@@ -274,6 +515,31 @@ function WrappedScreen({ summary, channel }: { summary: AnalyticsSummary; channe
   const hasArchive = summary.totalPosts !== null || summary.totalReactions !== null;
   const channelName = channel?.name || "Your channel";
 
+  const shareChapter = async (chapter: { number: string; kicker: string; metric: string; label: string; copy: string }) => {
+    const card = { channel: channelName, ...chapter };
+    const text = `${channelName} · ${chapter.kicker}\n${chapter.metric} — ${chapter.label}\n${chapter.copy}\nThe Last Light of the Year · Channel Wrapped`;
+    try {
+      const file = await createWrappedCardPng(card);
+      if (navigator.canShare?.({ files: [file] }) && navigator.share) {
+        await navigator.share({ title: chapter.kicker, text, files: [file] });
+      } else if (navigator.share) {
+        await navigator.share({ title: chapter.kicker, text });
+      } else if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      }
+    } catch (error) {
+      if (error instanceof Error && error.name !== "AbortError") console.error("Wrapped share failed", error);
+    }
+  };
+  const downloadChapter = async (chapter: { number: string; kicker: string; metric: string; label: string; copy: string }) => {
+    try { saveBrowserFile(await createWrappedCardPng({ channel: channelName, ...chapter }), `channel-wrapped-${chapter.number}.png`); }
+    catch (error) { window.alert(error instanceof Error ? error.message : "Could not export this card."); }
+  };
+  const exportArchive = async () => {
+    try { saveBrowserFile(await api.exportBackup("all"), `channel-wrapped-backup-${new Date().toISOString().slice(0, 10)}.json`); }
+    catch (error) { window.alert(error instanceof Error ? error.message : "Archive export failed."); }
+  };
+  const replay = () => document.getElementById("lastlight-cover")?.scrollIntoView({ behavior: "smooth", block: "start" });
   const chapters = [
     {
       number: "01", kicker: "THE OPENING FRAME", variant: "night",
@@ -331,30 +597,38 @@ function WrappedScreen({ summary, channel }: { summary: AnalyticsSummary; channe
     {
       number: "07", kicker: "THE BIG MOMENT", variant: "ivory",
       title: <>The post that<br /><em>travelled furthest.</em></>,
-      copy: "A proper top-post ranking needs individual post records and their reaction totals. The summary currently available does not contain that leaderboard.",
-      metric: "NOT YET", label: "TOP POST RANKING",
-      foot: "NO POST-LEVEL LEADERBOARD IN THE CURRENT SUMMARY"
+      copy: topPost ? (topPost.text?.trim() || "A media post took the lead in the reaction archive.") : "A top post appears when individual messages have known aggregate reaction totals.",
+      metric: topPost ? formatNumber(topPost.reactions) : "—",
+      label: topPost ? "REACTIONS ON THE TOP POST" : "TOP POST UNAVAILABLE",
+      foot: topPost ? "PUBLISHED " + formatTimestamp(topPost.timestamp).toUpperCase() : "NO COMPARABLE POST-LEVEL REACTION DATA",
+      visual: topPost ? <div className="ll-featured-post"><span>THE MOST-REACTED POST</span><p>{topPost.text?.trim() || "Media post"}</p><small>{topPost.id.slice(-12)}</small></div> : null
     },
     {
       number: "08", kicker: "THE QUIET FRAME", variant: "plum",
       title: <>Not every moment<br />needs a crowd.</>,
-      copy: "The quietest post deserves its own place too. This highlight needs complete per-post reaction data before it can be calculated.",
-      metric: "—", label: "QUIETEST POST",
-      foot: "MISSING REACTION DATA IS NOT TREATED AS ZERO"
+      copy: quietestPost ? (quietestPost.text?.trim() || "A media post held the quietest place in the archive.") : "The quietest post appears when at least one post has a known aggregate reaction count.",
+      metric: quietestPost ? formatNumber(quietestPost.reactions) : "—",
+      label: quietestPost ? "REACTIONS ON THE QUIETEST POST" : "QUIETEST POST UNAVAILABLE",
+      foot: quietestPost ? "PUBLISHED " + formatTimestamp(quietestPost.timestamp).toUpperCase() : "MISSING REACTION DATA IS NOT TREATED AS ZERO",
+      visual: quietestPost ? <div className="ll-featured-post"><span>THE LEAST-REACTED POST</span><p>{quietestPost.text?.trim() || "Media post"}</p></div> : null
     },
     {
       number: "09", kicker: "THE INSIDE LANGUAGE", variant: "rose",
       title: <>The jokes only<br /><em>this channel knows.</em></>,
-      copy: "Word counts, recurring phrases and playful community callouts need message text and reliable sender attribution. They are not inferred from aggregate totals.",
-      metric: "IN THE MAKING", label: "COMMUNITY LANGUAGE",
-      foot: "REQUIRES MESSAGE-LEVEL TEXT AND AUTHOR METADATA"
+      copy: featuredCustomStat ? "A saved rule found a measurable pattern in the channel archive: " + featuredCustomStat.rule.title + "." : "Create custom rules in Analytics to count recurring words and inside jokes. Author-specific claims remain unavailable unless the archive supplies verified author identities.",
+      metric: featuredCustomStat ? formatNumber(featuredCustomStat.result.count) : "—",
+      label: featuredCustomStat ? featuredCustomStat.rule.title.toUpperCase() : "NO VERIFIED CUSTOM STAT YET",
+      foot: featuredCustomStat ? "DETERMINISTIC MATCHES FROM SAVED MESSAGE TEXT" : "AUTHOR IDENTITY IS NEVER GUESSED",
+      visual: customEntries.length ? <div className="ll-custom-highlights">{customEntries.slice(0, 3).map(entry => <div key={entry.rule.id}><span>{entry.rule.title}</span><b>{entry.result.count == null ? "—" : formatNumber(entry.result.count)}</b></div>)}</div> : null
     },
     {
       number: "10", kicker: "THE FAN FAVOURITES", variant: "gold",
       title: <>Five moments<br />to revisit.</>,
-      copy: "The final collection of standout posts will be selected from real archived posts, not sample content.",
-      metric: "TOP 05", label: "FAVOURITE MOMENTS",
-      foot: "POST-LEVEL ARCHIVE REQUIRED"
+      copy: summary.topPosts.length ? "These are the strongest posts in the collected archive, ranked by known aggregate reactions." : "Standout posts will appear when individual messages and their aggregate reaction totals are available.",
+      metric: summary.topPosts.length ? "TOP " + String(summary.topPosts.length).padStart(2, "0") : "—",
+      label: summary.topPosts.length ? "RANKED POSTS" : "FAVOURITE MOMENTS UNAVAILABLE",
+      foot: summary.topPosts.length ? "RANKED BY REACTIONS, NOT AI INTERPRETATION" : "POST-LEVEL ARCHIVE REQUIRED",
+      visual: summary.topPosts.length ? <div className="ll-top-posts">{summary.topPosts.slice(0, 5).map((post, index) => <div key={post.id}><span>0{index + 1}</span><p>{post.text?.trim() || "Media post"}</p><b>{formatNumber(post.reactions)}</b></div>)}</div> : null
     },
     {
       number: "11", kicker: "THE CHANNEL PORTRAIT", variant: "ink",
@@ -374,7 +648,15 @@ function WrappedScreen({ summary, channel }: { summary: AnalyticsSummary; channe
 
   return (
     <div className="screen-stack lastlight-screen">
-      <section className="lastlight-cover">
+      <div className="wrapped-actions">
+        <div><span className="eyebrow">YOUR ANNIVERSARY STORY</span><strong>Keep a copy of the year.</strong></div>
+        <div className="wrapped-action-buttons">
+          <button className="button button-outline" onClick={replay}><RotateCcw size={16} />Replay</button>
+          <button className="button button-outline" onClick={() => window.print()}><FileJson size={16} />Save as PDF</button>
+          <button className="button button-dark" onClick={() => void exportArchive()}><Download size={16} />Export archive</button>
+        </div>
+      </div>
+      <section className="lastlight-cover" id="lastlight-cover">
         <div className="ll-cover-orbit ll-orbit-a" />
         <div className="ll-cover-orbit ll-orbit-b" />
         <div className="ll-glow ll-glow-one" />
@@ -418,7 +700,10 @@ function WrappedScreen({ summary, channel }: { summary: AnalyticsSummary; channe
             <div className="ll-exhibit-head">
               <span>{chapter.number} / 12</span>
               <span>{chapter.kicker}</span>
-              <span>✳</span>
+              <div className="ll-chapter-tools">
+                <button type="button" aria-label={`Share ${chapter.kicker}`} title="Share this card" onClick={() => void shareChapter(chapter)}><Share2 size={14} /></button>
+                <button type="button" aria-label={`Download ${chapter.kicker} image`} title="Download card image" onClick={() => void downloadChapter(chapter)}><Download size={14} /></button>
+              </div>
             </div>
             <div className="ll-exhibit-body">
               <div className="ll-exhibit-copy">
@@ -452,6 +737,7 @@ function WrappedScreen({ summary, channel }: { summary: AnalyticsSummary; channe
 
       <div className="wrapped-note"><Info size={16} />{hasArchive ? "This experience uses the archive currently collected. Chapters requiring message-level or per-post data stay clearly marked until those records are available." : "This is the visual preview. Real counts and highlights will appear as soon as channel history is collected."}</div>
       <div className="wrapped-footer"><span>{formatNumber(summary.totalPosts)} posts currently recorded</span><span>12 CHAPTERS / ONE YEAR</span></div>
+      <div className="wrapped-end-actions"><button className="button button-tonal" onClick={replay}><RotateCcw size={16} />Replay the story</button><button className="button button-outline" onClick={() => window.print()}>Print / Save PDF</button></div>
     </div>
   );
 }
@@ -530,7 +816,7 @@ function SettingsScreen({ theme, setTheme, health, connected, notify }: {
     try {
       const data = JSON.parse(await file.text());
       const result = await api.restoreBackup(data);
-      notify("Restored " + result.imported + " records");
+      notify("Restored " + result.imported + " messages and " + (result.rulesImported || 0) + " custom rules");
     } catch (error) { notify(error instanceof Error ? error.message : "Backup could not be restored"); }
     finally { setRestoring(false); if (backupInput.current) backupInput.current.value = ""; }
   };

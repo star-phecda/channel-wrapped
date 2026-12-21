@@ -1,4 +1,4 @@
-import type { AnalyticsSummary, ChannelInfo, CollectionStatus, HealthState } from "./types";
+import type { AnalyticsSummary, ChannelInfo, CollectionStatus, CustomStatEntry, CustomStatRule, HealthState } from "./types";
 
 const API = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/$/, "");
 
@@ -20,7 +20,7 @@ export const api = {
   session: () => request<{ authenticated: boolean; authenticationRequired: boolean }>("/auth/session"),
   login: (password: string) => request<{ ok: boolean; authenticationRequired: boolean }>("/auth/login", { method: "POST", body: JSON.stringify({ password }) }),
   pairingCode: (phoneNumber: string) => request<{ code: string }>("/whatsapp/pairing-code", { method: "POST", body: JSON.stringify({ phoneNumber }) }),
-  restoreBackup: (backup: unknown) => request<{ ok: boolean; imported: number }>("/backup/restore", { method: "POST", body: JSON.stringify(backup) }),
+  restoreBackup: (backup: unknown) => request<{ ok: boolean; imported: number; rulesImported?: number }>("/backup/restore", { method: "POST", body: JSON.stringify(backup) }),
   status: () => request<{ connected: boolean; connection: string; qrAvailable: boolean }>("/whatsapp/status"),
   qr: () => request<{ qr: string | null }>("/whatsapp/qr"),
   connect: () => request<{ ok: boolean }>("/whatsapp/connect", { method: "POST" }),
@@ -29,6 +29,18 @@ export const api = {
     method: "POST", body: JSON.stringify({ inviteUrl })
   }),
   analytics: () => request<{ summary: AnalyticsSummary; channel: ChannelInfo | null }>("/analytics/summary"),
+  exportBackup: async (scope: "all" | "analytics" = "analytics") => {
+    const response = await fetch(`${API}/backup/export?scope=${scope}`, { credentials: "include" });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(payload.error || `Export failed (${response.status})`);
+    }
+    return response.blob();
+  },
+  customStats: () => request<{ entries: CustomStatEntry[] }>("/custom-stats"),
+  saveCustomStat: (rule: Partial<CustomStatRule>) => request<{ entry: CustomStatEntry }>("/custom-stats", { method: "POST", body: JSON.stringify(rule) }),
+  excludeCustomStatMessage: (ruleId: string, messageId: string) => request<{ ok: boolean }>(`/custom-stats/${encodeURIComponent(ruleId)}/exclude`, { method: "POST", body: JSON.stringify({ messageId }) }),
+  deleteCustomStat: (ruleId: string) => request<{ ok: boolean }>(`/custom-stats/${encodeURIComponent(ruleId)}`, { method: "DELETE" }),
   collection: () => request<{ status: CollectionStatus; scanned: number; saved: number; checkpointAt: string | null }>("/collector/status"),
   startCollection: () => request<{ ok: boolean }>("/collector/start", { method: "POST" }),
   pauseCollection: () => request<{ ok: boolean }>("/collector/pause", { method: "POST" }),

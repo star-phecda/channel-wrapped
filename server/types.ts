@@ -26,6 +26,8 @@ export interface StoredMessage {
   timestamp: number | null;
   contentType: string | null;
   text: string | null;
+  authorName?: string | null;
+  authorVerified?: boolean;
   reactionCounts: ReactionCount[] | null;
   viewCount: number | null;
   rawNode: unknown;
@@ -88,6 +90,7 @@ export interface AnalyticsSummary {
   mostActiveMonth: string | null;
   leastActiveMonth: string | null;
   averagePostsPerWeek: number | null;
+  longestGapBetweenPosts: { hours: number; from: number; to: number } | null;
   averageHoursBetweenPosts: number | null;
   longestPostingStreakDays: number | null;
   mostActiveWeekday: string | null;
@@ -99,4 +102,38 @@ export interface AnalyticsSummary {
   totalViews: number | null;
   uniqueViewers: null;
   lastCollectedAt: string | null;
+}
+
+
+export interface CustomStatRule {
+  id: string;
+  title: string;
+  person: string | null;
+  phrase: string;
+  caseSensitive: boolean;
+  wholeWord: boolean;
+  dateStart: string | null;
+  dateEnd: string | null;
+  description: string;
+  excludedMessageIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CustomStatEvidence {
+  messageId: string;
+  timestamp: number | null;
+  text: string;
+  occurrences: number;
+  authorName: string | null;
+  authorVerified: boolean;
+}
+
+export interface CustomStatResult {
+  count: number | null;
+  confirmedCount: number;
+  possibleCount: number;
+  matchedPosts: number;
+  status: "ready" | "partial" | "awaiting-attribution";
+  evidence: CustomStatEvidence[];
 }

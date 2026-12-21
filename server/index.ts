@@ -1,12 +1,13 @@
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { calculateAnalytics } from "./analytics";
+import { calculateCustomStat } from "./custom-stats";
 import { collector } from "./collector";
 import { whatsapp } from "./whatsapp";
 import { firestore, persistenceMode, store } from "./storage";
-import type { StoredMessage } from "./types";
+import type { CustomStatRule, StoredMessage } from "./types";
 
 const port = Number(process.env.PORT || 8787);
 const appPassword = process.env.APP_PASSWORD || "";
@@ -145,6 +146,65 @@ app.get("/api/posts/top", async (_req, res, next) => {
   } catch (error) { next(error); }
 });
 
+app.get("/api/custom-stats", async (_req, res, next) => {
+  try {
+    const [channel, collection, rules] = await Promise.all([store.getChannel(), store.getCollection(), store.getCustomStats()]);
+    const messages = channel ? await store.getMessages(channel.id) : [];
+    const entries = rules.map(rule => ({ rule, result: calculateCustomStat(rule, messages.filter(message => message.timestamp === null || (message.timestamp >= collection.periodStart && message.timestamp <= collection.periodEnd))) }));
+    res.json({ entries });
+  } catch (error) { next(error); }
+});
+app.post("/api/custom-stats", async (req, res, next) => {
+  try {
+    const title = typeof req.body?.title === "string" ? req.body.title.trim().slice(0, 80) : "";
+    const phrase = typeof req.body?.phrase === "string" ? req.body.phrase.trim().slice(0, 160) : "";
+    const person = typeof req.body?.person === "string" && req.body.person.trim() ? req.body.person.trim().slice(0, 80) : null;
+    const dateStart = typeof req.body?.dateStart === "string" && req.body.dateStart ? req.body.dateStart : null;
+    const dateEnd = typeof req.body?.dateEnd === "string" && req.body.dateEnd ? req.body.dateEnd : null;
+    const validDate = (value: string | null) => !value || (/^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value + "T00:00:00.000Z").toISOString().slice(0, 10) === value);
+    if (!title || !phrase) return res.status(400).json({ error: "A title and matching phrase are required." });
+    if (!validDate(dateStart) || !validDate(dateEnd) || (dateStart && dateEnd && dateStart > dateEnd)) return res.status(400).json({ error: "Enter a valid date range." });
+    const existing = await store.getCustomStats();
+    const id = typeof req.body?.id === "string" && existing.some(rule => rule.id === req.body.id) ? req.body.id : randomUUID();
+    const previous = existing.find(rule => rule.id === id);
+    const now = new Date().toISOString();
+    const rule: CustomStatRule = {
+      id, title, person, phrase,
+      caseSensitive: req.body?.caseSensitive === true,
+      wholeWord: req.body?.wholeWord !== false,
+      dateStart, dateEnd,
+      description: typeof req.body?.description === "string" ? req.body.description.trim().slice(0, 240) : "",
+      excludedMessageIds: previous?.excludedMessageIds || [],
+      createdAt: previous?.createdAt || now,
+      updatedAt: now
+    };
+    await store.saveCustomStat(rule);
+    const channel = await store.getChannel();
+    const messages = channel ? await store.getMessages(channel.id) : [];
+    res.json({ entry: { rule, result: calculateCustomStat(rule, messages) } });
+  } catch (error) { next(error); }
+});
+app.post("/api/custom-stats/:id/exclude", async (req, res, next) => {
+  try {
+    const messageId = typeof req.body?.messageId === "string" ? req.body.messageId : "";
+    if (!messageId) return res.status(400).json({ error: "A message ID is required." });
+    const rules = await store.getCustomStats();
+    const rule = rules.find(item => item.id === req.params.id);
+    if (!rule) return res.status(404).json({ error: "Statistic rule not found." });
+    const updated = { ...rule, excludedMessageIds: [...new Set([...rule.excludedMessageIds, messageId])], updatedAt: new Date().toISOString() };
+    await store.saveCustomStat(updated);
+    res.json({ ok: true });
+  } catch (error) { next(error); }
+});
+app.delete("/api/custom-stats/:id", async (req, res, next) => {
+  try {
+    const rules = await store.getCustomStats();
+    if (!rules.some(rule => rule.id === req.params.id)) return res.status(404).json({ error: "Statistic rule not found." });
+    await store.deleteCustomStat(req.params.id);
+    res.json({ ok: true });
+  } catch (error) { next(error); }
+});
+
 app.get("/api/collector/status", async (_req, res) => {
   const state = await collector.status();
   res.json({ status: state.status, scanned: state.scanned, saved: state.saved, checkpointAt: state.lastCheckpointAt, cursor: state.cursor, lastError: state.lastError, retries: state.retries });
@@ -185,8 +245,13 @@ app.post("/api/backup/restore", async (req, res, next) => {
     if (messages.some(message => !message.id || !message.channelId || !message.messageId)) {
       return res.status(400).json({ error: "Backup contains a message without a stable identifier." });
     }
-    await store.importBackup({ channel: backup.channel || null, messages, collection: backup.collection, reactionEvents: backup.reactionEvents, viewEvents: backup.viewEvents });
-    res.json({ ok: true, imported: messages.length, duplicatesSkippedByStableId: true });
+    await store.importBackup({ channel: backup.channel || null, messages, collection: backup.collection, reactionEvents: backup.reactionEvents, viewEvents: backup.viewEvents, customStats: backup.customStats });
+    res.json({
+      ok: true,
+      imported: messages.length,
+      rulesImported: Array.isArray(backup.customStats) ? backup.customStats.length : 0,
+      duplicatesSkippedByStableId: true
+    });
   } catch (error) { next(error); }
 });
 
