@@ -35,7 +35,24 @@ export class WhatsAppManager {
 
   async restoreSavedSession() {
     const auth = await this.ensureAuth();
-    if (auth.state.creds.me?.id) await this.connect();
+    if (auth.state.creds.me?.id) {
+      await this.connect();
+      return;
+    }
+
+    // Firestore survives Render restarts, but the in-memory socket does not.
+    // Never leave an expired QR or an orphaned "connecting" state blocking retry.
+    const previous = await store.getConnection();
+    if (["connecting", "qr", "reconnecting", "connected"].includes(previous.status)) {
+      console.warn("[whatsapp] Clearing an orphaned connection state after server restart.");
+      await store.setConnection({
+        status: "disconnected",
+        connected: false,
+        qr: null,
+        pairingCode: null,
+        lastError: "The previous linking attempt was interrupted by a server restart. Start a fresh connection."
+      });
+    }
   }
 
   async connect() {

@@ -32,6 +32,15 @@ app.use((_, res, next) => {
 });
 app.use(cors({ origin: allowedOrigin, credentials: true }));
 app.use("/api", (req, res, next) => {
+  if (req.path.startsWith("/whatsapp/") || req.path.startsWith("/auth/")) {
+    const startedAt = Date.now();
+    const hasSessionCookie = Boolean(req.headers.cookie?.includes("cw_session="));
+    console.info(`[http] ${req.method} ${req.path} origin=${req.headers.origin || "none"} sessionCookie=${hasSessionCookie ? "present" : "absent"}`);
+    res.on("finish", () => console.info(`[http] ${req.method} ${req.path} -> ${res.statusCode} (${Date.now() - startedAt}ms)`));
+  }
+  next();
+});
+app.use("/api", (req, res, next) => {
   if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
   const origin = req.headers.origin;
   if (origin && origin !== allowedOrigin) return res.status(403).json({ error: "Request origin is not allowed." });
@@ -57,7 +66,8 @@ function validSession(req: express.Request): boolean {
 }
 function authGuard(req: express.Request, res: express.Response, next: express.NextFunction) {
   if (!appPassword || validSession(req)) return next();
-  return res.status(401).json({ error: "Sign in to access this private workspace." });
+  console.warn(`[auth] Rejected ${req.method} ${req.path}: no valid workspace session.`);
+  return res.status(401).json({ error: "Your workspace session expired. Sign in again, then retry the connection." });
 }
 function safePasswordEquals(provided: string): boolean {
   const left = Buffer.from(provided);
