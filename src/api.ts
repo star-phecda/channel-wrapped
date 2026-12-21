@@ -1,10 +1,11 @@
 import type { AnalyticsSummary, ChannelInfo, CollectionStatus, HealthState } from "./types";
 
-const API = "/api";
+const API = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/$/, "");
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API}${path}`, {
     ...init,
+    credentials: "include",
     headers: { "Content-Type": "application/json", ...init?.headers }
   });
   if (!response.ok) {

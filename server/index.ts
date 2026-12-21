@@ -20,6 +20,7 @@ if (process.env.NODE_ENV === "production" && !firestore) {
 }
 
 const app = express();
+const allowedOrigin = process.env.WEB_ORIGIN || "http://localhost:5173";
 app.disable("x-powered-by");
 app.use((_, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
@@ -28,7 +29,13 @@ app.use((_, res, next) => {
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   next();
 });
-app.use(cors({ origin: process.env.WEB_ORIGIN || "http://localhost:5173", credentials: true }));
+app.use(cors({ origin: allowedOrigin, credentials: true }));
+app.use("/api", (req, res, next) => {
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
+  const origin = req.headers.origin;
+  if (origin && origin !== allowedOrigin) return res.status(403).json({ error: "Request origin is not allowed." });
+  return next();
+});
 app.use(express.json({ limit: "20mb" }));
 
 function createSessionToken() {
@@ -65,15 +72,16 @@ app.post("/api/auth/login", (req, res) => {
   if (typeof req.body?.password !== "string" || !safePasswordEquals(req.body.password)) {
     return res.status(401).json({ error: "Incorrect access password." });
   }
-  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
-  res.setHeader("Set-Cookie", `cw_session=${createSessionToken()}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800${secure}`);
+  const production = process.env.NODE_ENV === "production";
+  const cookiePolicy = production ? "SameSite=None; Secure" : "SameSite=Strict";
+  res.setHeader("Set-Cookie", `cw_session=${createSessionToken()}; HttpOnly; ${cookiePolicy}; Path=/; Max-Age=28800`);
   return res.json({ ok: true, authenticationRequired: true });
 });
 app.get("/api/auth/session", (req, res) => {
   res.json({ authenticated: !appPassword || validSession(req), authenticationRequired: Boolean(appPassword) });
 });
 app.post("/api/auth/logout", (_req, res) => {
-  res.setHeader("Set-Cookie", "cw_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0");
+  res.setHeader("Set-Cookie", `cw_session=; HttpOnly; ${process.env.NODE_ENV === "production" ? "SameSite=None; Secure" : "SameSite=Strict"}; Path=/; Max-Age=0`);
   res.json({ ok: true });
 });
 
@@ -203,3 +211,4 @@ const shutdown = () => {
 };
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
+
