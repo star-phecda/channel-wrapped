@@ -15,10 +15,10 @@ function inviteCode(value: string): string {
 export class WhatsAppManager {
   private socket: WASocket | null = null;
   private pairingSignals = new WeakMap<WASocket, {
-    state: "qr" | "open" | null;
+    state: "qr" | "connecting" | "open" | null;
     error: Error | null;
     waiters: Array<{
-      resolve: (state: "qr" | "open") => void;
+      resolve: (state: "qr" | "connecting" | "open") => void;
       reject: (error: Error) => void;
       timer: ReturnType<typeof setTimeout>;
     }>;
@@ -35,7 +35,7 @@ export class WhatsAppManager {
 
   setReadyHandler(handler: () => Promise<void>) { this.onReady = handler; }
 
-  private signalPairingReady(socket: WASocket, state: "qr" | "open") {
+  private signalPairingReady(socket: WASocket, state: "qr" | "connecting" | "open") {
     const signal = this.pairingSignals.get(socket);
     if (!signal || signal.state || signal.error) return;
     signal.state = state;
@@ -55,7 +55,7 @@ export class WhatsAppManager {
     }
   }
 
-  private waitForPairingReady(socket: WASocket, timeoutMs = 25_000): Promise<"qr" | "open"> {
+  private waitForPairingReady(socket: WASocket, timeoutMs = 25_000): Promise<"qr" | "connecting" | "open"> {
     const signal = this.pairingSignals.get(socket);
     if (!signal) return Promise.reject(new Error("WhatsApp connection is not ready for pairing. Start a fresh connection."));
     if (signal.state) return Promise.resolve(signal.state);
@@ -149,6 +149,10 @@ export class WhatsAppManager {
       .catch(error => console.error("[whatsapp] Could not persist connecting state:", error instanceof Error ? error.message : error));
     socket.ev.on("creds.update", () => { void auth.saveCreds(); });
     socket.ev.on("connection.update", update => {
+      if (update.connection === "connecting") {
+        this.signalPairingReady(socket, "connecting");
+        console.info("[whatsapp] WhatsApp transport is connecting; pairing request is now ready.");
+      }
       if (update.qr) {
         this.signalPairingReady(socket, "qr");
         console.info("[whatsapp] WhatsApp emitted a linking QR code.");
@@ -289,7 +293,7 @@ export class WhatsAppManager {
       const socket = this.socket;
       if (!socket) throw new Error("WhatsApp socket could not be initialized. Retry the connection.");
 
-      let signal: "qr" | "open";
+      let signal: "qr" | "connecting" | "open";
       try {
         // Baileys requires the pairing request to wait until its QR/connecting event.
         signal = await this.waitForPairingReady(socket);
